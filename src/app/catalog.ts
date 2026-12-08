@@ -398,10 +398,13 @@ export const DATASETS: Record<string, Dataset> = {
     kind: 'surface',
     domain: 'environment',
     source: { mode: 'baked', snapshot: 'koppen.json' },
-    provider: 'Beck et al. 2023, Scientific Data (Figshare 10.6084/m9.figshare.21789074.v2)',
-    license: 'CC BY 4.0',
+    // Licence: the versioned DataCite record (the primary statement for this release) declares CC BY
+    // 4.0, as does the publisher's text; the publisher page's licence link opens the BY-NC deed and
+    // the Figshare licence field is empty. Evidence recorded in M8's step 2 gate.
+    provider: 'Beck et al. 2023, Scientific Data, via Figshare (doi:10.6084/m9.figshare.21789074.v2)',
+    license: 'CC BY 4.0 (versioned DataCite record)',
     attribution:
-      'Climate zones: Köppen-Geiger 1991–2020, Beck et al. 2023 (CC BY 4.0, doi:10.6084/m9.figshare.21789074.v2) — 0.5° raster converted to class polygons',
+      'Climate zones: Köppen-Geiger 1991–2020, Beck et al. 2023, Scientific Data, doi:10.6084/m9.figshare.21789074.v2, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); changed: 0.5° raster converted to class polygons',
     defaultScale: 'categorical',
     classes: KOPPEN_CLASSES,
     coversLand: true,

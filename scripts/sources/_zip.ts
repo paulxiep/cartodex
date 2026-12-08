@@ -72,11 +72,21 @@ export async function listZipEntries(src: ZipSource): Promise<ZipEntry[]> {
   if (total === undefined) throw new Error('zip: server sent no Content-Range total')
   const t = tail.bytes
   const tv = view(t)
+  // The EOCD is the last record and its comment runs to the end of the archive, so a candidate
+  // counts only if offset + 22 + comment length is exactly the archive end. That rejects the
+  // signature bytes appearing inside a comment, and a truncated or padded archive.
   let e = -1
+  let candidates = 0
   for (let i = t.length - EOCD_MIN; i >= 0; i--) {
-    if (tv.getUint32(i, true) === SIG_EOCD) { e = i; break }
+    if (tv.getUint32(i, true) !== SIG_EOCD) continue
+    candidates++
+    if (i + EOCD_MIN + tv.getUint16(i + 20, true) === t.length) { e = i; break }
   }
-  if (e < 0) throw new Error('zip: end of central directory not found')
+  if (e < 0) {
+    throw new Error(candidates
+      ? `zip: end of central directory not found (${candidates} signature(s), none whose comment length ends at the archive end)`
+      : 'zip: end of central directory not found')
+  }
   if (e >= 20 && tv.getUint32(e - 20, true) === SIG_ZIP64_LOCATOR) throw new Error('zip: zip64 archives are not supported')
   const disk = tv.getUint16(e + 4, true)
   const cdDisk = tv.getUint16(e + 6, true)

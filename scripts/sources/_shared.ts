@@ -18,6 +18,37 @@ const HEADERS = {
   Accept: 'application/json, text/csv, */*',
 }
 
+/** A short diagnostic from a failed response's body: reads at most `maxBytes`, then cancels the
+ *  rest, so an error page (or a misbehaving server streaming an error body) is never buffered whole,
+ *  once per retry. Whitespace-collapsed and cut to 120 characters. */
+export async function errorSnippet(r: Response, maxBytes = 1024): Promise<string> {
+  if (!r.body) return ''
+  const reader = r.body.getReader()
+  const chunks: Uint8Array[] = []
+  let n = 0
+  try {
+    while (n < maxBytes) {
+      const { done, value } = await reader.read()
+      if (done) break
+      chunks.push(value)
+      n += value.length
+    }
+  } catch {
+    // a diagnostic is best-effort; the status code is the error
+  } finally {
+    await reader.cancel().catch(() => undefined)
+  }
+  const bytes = new Uint8Array(Math.min(n, maxBytes))
+  let p = 0
+  for (const c of chunks) {
+    const take = Math.min(c.length, bytes.length - p)
+    bytes.set(c.subarray(0, take), p)
+    p += take
+    if (p === bytes.length) break
+  }
+  return new TextDecoder().decode(bytes).replace(/\s+/g, ' ').trim().slice(0, 120)
+}
+
 export async function getText(url: string, attempts = 3, timeoutMs = 30000): Promise<string> {
   let lastErr: unknown
   for (let i = 0; i < attempts; i++) {
@@ -26,8 +57,7 @@ export async function getText(url: string, attempts = 3, timeoutMs = 30000): Pro
       if (!r.ok) {
         // Include a snippet of the body: for a real client error the API says why (bad
         // indicator/parameter); a spurious edge/throttle 400 carries a generic message.
-        const body = await r.text().catch(() => '')
-        const snip = body.replace(/\s+/g, ' ').trim().slice(0, 120)
+        const snip = await errorSnippet(r)
         throw new Error(`status ${r.status}${snip ? `: ${snip}` : ''}`)
       }
       return await r.text()
@@ -193,21 +223,23 @@ async function readExactly(r: Response, expected: number, what: string): Promise
  *      `Content-Length` disagrees with it: the body is cancelled unread and the call throws.
  *    - 206 whose body runs past the interval (a chunked response has no Content-Length to check up
  *      front): the stream is cancelled at the first chunk that overruns it, and the call throws.
- *    - 206 whose body ends short of the interval: throws. */
+ *    - 206 whose body ends short of the interval: throws.
+ *  An error status reads only a bounded diagnostic from the body (`errorSnippet`) before retrying. */
 export async function getBytes(
   url: string,
   opts: { range?: string; attempts?: number; timeoutMs?: number } = {},
 ): Promise<BytesResult> {
   const { range, attempts = 3, timeoutMs = 30000 } = opts
   const requested = range === undefined ? undefined : parseRequestedRange(range)
-  const headers: Record<string, string> = range ? { ...HEADERS, Range: range } : { ...HEADERS }
+  // A range is an interval of the stored bytes: ask for them unencoded, or a gzip/br response's
+  // Content-Range and Content-Length would describe encoded bytes the fetch then decodes.
+  const headers: Record<string, string> = range ? { ...HEADERS, Range: range, 'Accept-Encoding': 'identity' } : { ...HEADERS }
   let lastErr: unknown
   for (let i = 0; i < attempts; i++) {
     try {
       const r = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) })
       if (!r.ok) {
-        const body = await r.text().catch(() => '')
-        const snip = body.replace(/\s+/g, ' ').trim().slice(0, 120)
+        const snip = await errorSnippet(r)
         throw new Error(`status ${r.status}${snip ? `: ${snip}` : ''}`)
       }
       if (requested && r.status !== 206) {

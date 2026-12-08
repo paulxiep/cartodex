@@ -202,7 +202,11 @@ describe('classGridToPolygons: regression cases', () => {
     const ring = floor[0]![0]!
     assert.ok(ring.some((p) => p[0] === -180 && p[1] === -90))
     assert.ok(ring.some((p) => p[0] === 180 && p[1] === -90))
-    assert.ok(polysOf(features, 4)[0]![0]!.some((p) => p[1] === 90))
+    // Along the pole the nodes are one point on the sphere: only the two cut corners remain there
+    // (the closing position repeats the start, so count distinct ones).
+    assert.deepEqual([...new Set(ring.filter((p) => p[1] === -90).map(key))].sort(), ['-180,-90', '180,-90'])
+    const north = polysOf(features, 4)[0]![0]!
+    assert.deepEqual([...new Set(north.filter((p) => p[1] === 90).map(key))].sort(), ['-168,90', '-180,90'])
     for (const f of features.features) {
       for (const p of f.geometry.coordinates) assert.ok(geoArea({ type: 'Polygon', coordinates: p }) < 2 * Math.PI)
     }

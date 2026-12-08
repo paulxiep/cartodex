@@ -1,5 +1,5 @@
 // Zip reader tests against a tiny in-memory archive (no network): stored and deflate members, a
-// CRC mismatch, zip64 and unsupported-method rejection.
+// CRC mismatch, zip64 and unsupported-method rejection, and EOCD location with a comment.
 
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
@@ -9,7 +9,7 @@ import type { ZipSource } from '../../scripts/sources/_zip'
 
 interface Member { name: string; data: Uint8Array; method: 0 | 8; crc?: number; zip64?: boolean }
 
-function buildZip(members: Member[], opts: { zip64Locator?: boolean } = {}): Uint8Array {
+function buildZip(members: Member[], opts: { zip64Locator?: boolean; comment?: Uint8Array; commentLength?: number } = {}): Uint8Array {
   const enc = new TextEncoder()
   const chunks: Uint8Array[] = []
   const central: Uint8Array[] = []
@@ -52,7 +52,9 @@ function buildZip(members: Member[], opts: { zip64Locator?: boolean } = {}): Uin
   eocd.setUint32(0, 0x06054b50, true)
   eocd.setUint16(8, members.length, true); eocd.setUint16(10, members.length, true)
   eocd.setUint32(12, cdSize, true); eocd.setUint32(16, cdOffset, true)
+  eocd.setUint16(20, opts.commentLength ?? opts.comment?.length ?? 0, true)
   push(new Uint8Array(eocd.buffer))
+  if (opts.comment) push(opts.comment)
   const out = new Uint8Array(offset)
   let p = 0
   for (const c of chunks) { out.set(c, p); p += c.length }
@@ -117,6 +119,23 @@ describe('zip reader', () => {
     const src = memorySource(buildZip([{ name: 'a', data: B, method: 0 }]))
     const [e] = await listZipEntries(src)
     await assert.rejects(readZipEntry(src, { ...e!, method: 12 }), /method 12/)
+  })
+
+  it('finds the EOCD past a comment that contains the EOCD signature', async () => {
+    // A comment holding a fake EOCD (signature + zeros) would be found first by a plain backward scan.
+    const fake = new Uint8Array(30)
+    new DataView(fake.buffer).setUint32(4, 0x06054b50, true)
+    const src = memorySource(buildZip([{ name: 'stored.txt', data: B, method: 0 }], { comment: fake }))
+    const entries = await listZipEntries(src)
+    assert.deepEqual(entries.map((e) => e.name), ['stored.txt'])
+    assert.deepEqual(await readZipEntry(src, entries[0]!), B)
+  })
+
+  it('rejects an EOCD whose comment length does not reach the archive end', async () => {
+    const zip = buildZip([{ name: 'a', data: B, method: 0 }], { comment: text('note'), commentLength: 9 })
+    await assert.rejects(listZipEntries(memorySource(zip)), /none whose comment length ends at the archive end/)
+    const padded = new Uint8Array([...buildZip([{ name: 'a', data: B, method: 0 }]), 0, 0, 0])
+    await assert.rejects(listZipEntries(memorySource(padded)), /comment length/)
   })
 
   it('rejects a buffer that is not a zip', async () => {

@@ -29,8 +29,9 @@ ways and two datasets can share a map:
 
 - **Dataset** — display-agnostic values + metadata (`src/app/catalog.ts`). Kinds: `region` (keyed by
   numeric ISO), `point` (lon/lat), `pair` (flow endpoints), `grid` (vector field, baked to streamlines),
-  `lines` (a baked LineString network, e.g. shipping lanes), `surface` (a baked scalar field contoured
-  to value-carrying polygon bands, e.g. elevation).
+  `lines` (a baked LineString network, e.g. shipping lanes), `surface` (baked value-carrying polygons:
+  a scalar field contoured to bands, e.g. elevation, or a classified field as one polygon set per
+  class, e.g. Köppen climate zones).
 - **Channel** — how values map to a visual variable, with a **capacity** (`src/engine/channels.ts`):
   - *single-occupancy* (a second selection replaces the first): `choropleth` (region→colour),
     `area` (region→size, an in-place cartogram), `bubble` (region-centroid→size), `surface`
@@ -38,8 +39,10 @@ ways and two datasets can share a map:
   - *multi-occupancy* (distinguished by style): `marker` (points), `arc` (flows), `field` (gridded
     vector streamlines — winds, currents), `lane` (a baked line network drawn as context).
   - *structural*: `base` (land/borders, no dataset).
-- **Scale** — `{ type: linear | log | quantile | threshold | sqrt, ramp }`, defaulted per dataset
-  (log/quantile for skewed magnitudes) and overridable per binding (`src/engine/lib/scales.ts`).
+- **Scale** — `{ type: linear | log | quantile | threshold | sqrt, ramp }` for magnitudes, or
+  `{ type: categorical, classes }` for class codes (M8), defaulted per dataset (log/quantile for
+  skewed magnitudes) and overridable per binding with an ordered type only
+  (`src/engine/lib/scales.ts`, `src/app/scale-policy.ts`).
   `linear` clamps to a robust percentile domain by default (M6, so outliers do not flatten the
   ramp), and a `diverging` ramp (per-side, meeting at a pivot) serves both threshold relief bands
   and continuous signed indicators. `resolveColorScale` returns the fill function plus the resolved
@@ -312,6 +315,52 @@ parts, all in the scale layer (`src/engine/lib/scales.ts`) and the app chrome:
   legend. Categorical support (an ordinal branch) is deferred until a classified dataset exists to
   consume it.
 
+### M8: categorical scales and classified surfaces
+
+M8 adds the unordered colour scale M6 deferred, proven by one real classified dataset (Köppen-Geiger
+climate zones). It rides the existing `surface` channel and primitive: no new channel or primitive.
+
+- **Scale contract.** `ScaleSpec` is a union: the ordered spec, or `{ type: 'categorical', classes }`,
+  where `classes` (code, label, colour) is required. `ResolvedScale` is a union by `kind`:
+  `OrderedScale` keeps M6's domain/breaks/clamp metadata; `CategoricalScale` carries the declared
+  classes present in the data, in declared order. Both expose `color(v)` and `label(v)`; an unknown
+  code returns `undefined` from both, so it takes the primitive's no-data fill and no label (a
+  region then shows its name alone; a surface feature has no name, so it shows no tooltip).
+- **Tooltips from the scale.** `region` and `surface` resolve the scale once per draw and take the
+  fill and the tooltip text from it. In `region`, a value read from the `area` binding is always
+  formatted as a number, so an area that happens to equal a class code never shows as a class.
+- **Legend dispatch.** `legend.ts` maps each `ResolvedScale['kind']` to a renderer (gradient strip,
+  band strip, class list) in a table typed exhaustively, so a new scale kind does not compile until
+  it names a renderer or `null`. The class list is scroll-capped; the legend hides when nothing
+  rendered.
+- **One override rule.** `scaleOverrideFor` (`scale-policy.ts`) accepts a binding's scale suffix only
+  when it is an ordered type on an ordered dataset. `parseHash` applies it as links are read and
+  `scaleSpecFor` applies it again, so `koppen:linear` and `gdp:categorical` normalise away.
+- **Exact class partition** (`scripts/sources/environment/adapters/classPolygons.ts`). A classified
+  raster is a partition of land, so it is not contoured per class (independent marching squares leave
+  holes wherever three classes meet). The factory traces each class's exposed cell edges on the cell
+  lattice, so a boundary between two classes is the same lattice segment traced once from each side:
+  shared exactly, nothing to snap or merge. Saddles turn right (classes are 4-connected), rings that
+  pinch are split, vertices follow a rule on the grid alone (every node on east-west runs, junctions
+  on north-south runs) so both sides of a shared edge agree, and output is cut at the antimeridian
+  like the contour bands. `checkPartition` re-rasterises the polygons and proves every class cell is
+  covered once by its own class and no ocean cell is covered; the build refuses an unclean result.
+- **Köppen producer** (`scripts/sources/environment/koppen.ts`). Range-reads two members out of the
+  130 MB Figshare zip (`_zip.ts` over `getBytes`, which validates each 206 interval and streams the body
+  to exactly that length), pins the archive size and each member's size, CRC-32 and SHA-256, decodes
+  the uint8 GeoTIFF with `geotiff` (build-only), and checks the source legend against the shared
+  class table (`src/app/koppen-classes.ts`) before polygonising. The 0.5° product gives 28 classes,
+  2,412 polygons, 518 KiB. No coastline clip: the source marks a cell as land if any part is land,
+  and a clip to the displayed tier would also erase islands that tier omits.
+- **Culling bounds per part** (`lib/cull.ts`). d3 `geoBounds` merges a multi-part geometry's
+  longitude ranges, and at the antimeridian that can collapse to a sliver (Russia's 50m/10m outline
+  came back about 6° wide), so culling dropped on-screen countries when zoomed. Each part of a
+  `Multi*` or `GeometryCollection` is now bounded on its own and the boxes are unioned, widening to
+  all longitudes when a part wraps.
+- **Scalar registration fix** (`contourBands.ts`). Contour coordinates now map back to sample
+  positions (d3-contour puts sample *i* at *i* + 0.5) piecewise over the real axes, and a periodic
+  longitude grid without a ±180 column is padded across the seam, closing SST's antimeridian gap.
+
 ## 6. How to add a map
 
 - **A new projection**: add a `View` module under `engine/views/`, register it (set `equalArea` if it
@@ -323,6 +372,12 @@ parts, all in the scale layer (`src/engine/lib/scales.ts`) and the app chrome:
   draw routine, a primitive under `engine/primitives/`. This is rare; M3 added the `field` primitive
   and drew both winds/currents (`field` channel) and the shipping-lane network (`lane` channel) through
   it, and M5 added the `surface` primitive (scalar contour bands) for elevation and sea-surface temperature.
+- **A classified dataset** (each place is one of N classes): no engine change for a `surface` (or a
+  choropleth-only `region`; the size channels would size a region by its class code, a decision
+  left to M9). Give the catalog row
+  `defaultScale: 'categorical'` and a `classes` table (code, label, colour), and have the producer
+  write one polygon set per class with `properties.value` = code; for a classified raster,
+  `classGridToPolygons` builds that exact partition from a `ClassGrid`. Legend and tooltips follow.
 - **A month-resolved dataset**: no engine change. Set `Dataset.temporal: 'monthly'`, have the producer
   write 12 `<id>-MM.json` snapshots, and the global month control + month-aware loader do the rest
   (see §5).

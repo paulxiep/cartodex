@@ -23,6 +23,7 @@
 //   clockwise ring of a component is its exterior and the anticlockwise rings are its holes.
 // - Vertices (a rule on the grid alone, never on the class being traced, so the two sides of a shared
 //   edge always emit the same vertices): every ring corner; EVERY lattice node along an east-west run
+//   (except on a pole row, where all nodes are one point and only corners are kept)
 //   (d3-geo draws an edge as a great-circle arc, which bows off the parallel; between adjacent nodes
 //   one cell apart the bow is under (sin 2*lat / 16) * dLon^2, at most ~30 m for 0.5 degree cells, vs
 //   ~120 m keeping every 2nd node, ~0.5 km every 4th, ~2 km every 8th); and, along a north-south run,
@@ -153,6 +154,12 @@ export function classGridToPolygons(grid: ClassGrid): { features: ClassFeatures;
     return !(atWrap(r - 1, c - 1) === atWrap(r, c - 1) && atWrap(r - 1, c) === atWrap(r, c))
   }
 
+  // A node on a grid edge that IS a pole (latitude +-90): every node of that row is the same point on
+  // the sphere, so an east-west run there carries no bow to follow and keeps only its corners. The
+  // edge has no second side, so dropping nodes there cannot break the shared-vertex rule.
+  const poleRows = new Set([0, h].filter((r) => Math.abs(latAt(grid, r)) === 90))
+  const onPole = (node: number): boolean => poleRows.has((node / nw) | 0)
+
   // Doubled planar signed area in (x = col, y = -row): negative = clockwise with north up.
   const signedArea2 = (loop: number[]): number => {
     let s = 0
@@ -176,7 +183,9 @@ export function classGridToPolygons(grid: ClassGrid): { features: ClassFeatures;
     for (let j = 0; j < n; j++) {
       const i = (start + j) % n
       const a = din(i)
-      const keep = a !== dout(i) || a === E || a === W || meridianJunction(loop[i]!)
+      // corners always; on an east-west run every node except on a pole row; on a north-south run
+      // only where another boundary meets it
+      const keep = a !== dout(i) || (a === E || a === W ? !onPole(loop[i]!) : meridianJunction(loop[i]!))
       if (keep) ring.push(nodePos(loop[i]!))
     }
     ring.push([ring[0]![0]!, ring[0]![1]!])

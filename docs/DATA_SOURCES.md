@@ -4,7 +4,7 @@
 > by hand; edit the catalog and regenerate. Every baked snapshot is an open-licensed source,
 > normalised and re-hosted; the in-app attribution string carries the same credit.
 
-66 datasets across 9 domains.
+67 datasets across 9 domains.
 
 ### Demographics
 
@@ -106,6 +106,7 @@
 | Ocean currents | `grid` | Aviso via NOAA CoastWatch ERDDAP | Aviso+ altimetry (attribution) |
 | Sea-surface temperature | `surface` | NOAA OISST v2.1 via NOAA ERDDAP | Public domain (US Gov) |
 | Elevation & bathymetry | `surface` | NOAA NGDC (ETOPO1) via NOAA CoastWatch ERDDAP | Public domain (US Gov) |
+| Köppen climate zones | `surface` | Beck et al. 2023, Scientific Data, via Figshare (doi:10.6084/m9.figshare.21789074.v2) | CC BY 4.0 (versioned DataCite record) |
 | Rivers & lakes | `lines` | Natural Earth | Public domain |
 
 ### Hazards

@@ -272,8 +272,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(-
   .month-control { top: 12px; bottom: auto; }
   .legend { position: static; max-width: none; margin: 8px 12px 0; }
   .legend-classes { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); column-gap: 10px; max-height: min(160px, 28vh); }
-  .attribution,
-  .stage:has(.legend:not([hidden])) .attribution { position: static; padding-right: 12px; background: none; }
+  .attribution { position: static; background: none; }
+  .stage:has(.legend:not([hidden])) .attribution { padding-right: 12px; }
   .panel { border-right: none; border-top: 1px solid var(--line); overflow-y: visible; }
 }
 

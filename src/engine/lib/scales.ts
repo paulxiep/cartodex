@@ -281,8 +281,7 @@ export function resolveColorScale(values: Iterable<number>, spec: ScaleSpec): Re
       }
     }
     case 'sqrt': // sqrt is a size scale; as a colour fallback behave linear.
-    case 'linear':
-    default: {
+    case 'linear': {
       // A diverging spec splits the ramp around its pivot (signed indicators around zero);
       // otherwise a single sequential ramp over a robust-by-default domain (clamped so outliers
       // pin to the endpoints rather than flattening the ramp for the bulk of the data).
@@ -298,7 +297,15 @@ export function resolveColorScale(values: Iterable<number>, spec: ScaleSpec): Re
         ...clampFlags(domain, ext),
       }
     }
+    default:
+      // Every scale type has a branch above; a new one fails to compile here instead of drawing as
+      // linear by default.
+      return unhandledScale(spec)
   }
+}
+
+function unhandledScale(spec: never): never {
+  throw new Error(`resolveColorScale: no branch for scale type ${JSON.stringify((spec as { type?: unknown }).type)}`)
 }
 
 /** Size scale: sqrt so encoded area (not radius) is proportional to value. */

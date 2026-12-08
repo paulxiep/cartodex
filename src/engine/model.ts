@@ -50,11 +50,13 @@ export type NominalScaleType = 'categorical'
 /** How a value column maps to a color/size channel. */
 export type ScaleType = OrderedScaleType | NominalScaleType
 
-const NOMINAL_SCALE_TYPES: ReadonlySet<ScaleType> = new Set<NominalScaleType>(['categorical'])
+// Keyed by the union, so a new nominal type (M9's `identity`) does not compile until it is listed
+// here, and the override rule that reads `isNominalScale` cannot silently treat it as ordered.
+const NOMINAL_SCALE_TYPES: Record<NominalScaleType, true> = { categorical: true }
 
 /** Whether a scale type is nominal (class codes) rather than ordered (magnitudes). */
 export function isNominalScale(type: ScaleType): type is NominalScaleType {
-  return NOMINAL_SCALE_TYPES.has(type)
+  return Object.hasOwn(NOMINAL_SCALE_TYPES, type)
 }
 
 /** One declared class of a categorical scale: its code, its reader-facing label, and its colour.

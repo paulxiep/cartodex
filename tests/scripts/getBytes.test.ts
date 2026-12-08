@@ -44,10 +44,27 @@ let requests = 0
 // until the client goes away or ENDLESS_CAP chunks are written. Records how far it got.
 const ENDLESS_CAP = 2000
 const endless = { chunks: 0, bytes: 0, closed: false }
+const errorBody = { bytes: 0, closed: false }
 
 before(async () => {
   server = createServer((req, res) => {
     requests++
+    if (req.url === '/error-endless') {
+      // An error status whose body never ends: only a bounded diagnostic may be read.
+      Object.assign(errorBody, { bytes: 0, closed: false })
+      res.writeHead(503, { 'Content-Type': 'text/plain' })
+      const timer = setInterval(() => {
+        if (errorBody.bytes >= 2_000_000) return void (clearInterval(timer), res.end())
+        res.write(Buffer.alloc(4096, 'x'))
+        errorBody.bytes += 4096
+      }, 2)
+      res.write('Service   Unavailable\n')
+      res.on('close', () => {
+        clearInterval(timer)
+        errorBody.closed = true
+      })
+      return
+    }
     if (req.url === '/endless') {
       Object.assign(endless, { chunks: 0, bytes: 0, closed: false })
       res.writeHead(206, { 'Content-Range': `bytes ${TOTAL - 1}-${TOTAL - 1}/${TOTAL}` })
@@ -129,11 +146,20 @@ describe('getBytes range validation', () => {
   })
 
   it('cancels a correctly labelled but overlong chunked body at its first excess chunk', async () => {
-    await assert.rejects(getBytes(`${base}/endless`, { range: 'bytes=-1' }), /sent more than 1 bytes; cancelled the body at 12/)
+    // The first read holds the 12-byte chunk (more if the socket coalesced writes under load); either
+    // way it overruns the 1-byte interval and is the read that cancels.
+    await assert.rejects(getBytes(`${base}/endless`, { range: 'bytes=-1' }), /sent more than 1 bytes; cancelled the body at \d+/)
     // the server sees the connection close long before it runs out of chunks to send
     for (let i = 0; i < 200 && !endless.closed; i++) await new Promise((r) => setTimeout(r, 10))
     assert.ok(endless.closed, 'client cancelled the stream')
     assert.ok(endless.chunks < 50, `server wrote ${endless.chunks} chunks (${endless.bytes} B) before the cancel, of ${ENDLESS_CAP}`)
+  })
+
+  it('reads only a bounded diagnostic from an error body, then cancels it', async () => {
+    await assert.rejects(getBytes(`${base}/error-endless`, { range: 'bytes=0-9', attempts: 1 }), /status 503: Service Unavailable x+/)
+    for (let i = 0; i < 200 && !errorBody.closed; i++) await new Promise((r) => setTimeout(r, 10))
+    assert.ok(errorBody.closed, 'client cancelled the error body')
+    assert.ok(errorBody.bytes < 200_000, `server wrote ${errorBody.bytes} B of a 2 MB error body before the cancel`)
   })
 
   it('returns empty bytes with status 200 when the server ignores Range', async () => {
