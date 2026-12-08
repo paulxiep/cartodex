@@ -72,22 +72,29 @@ export async function listZipEntries(src: ZipSource): Promise<ZipEntry[]> {
   if (total === undefined) throw new Error('zip: server sent no Content-Range total')
   const t = tail.bytes
   const tv = view(t)
-  // The EOCD is the last record and its comment runs to the end of the archive, so a candidate
-  // counts only if offset + 22 + comment length is exactly the archive end. That rejects the
-  // signature bytes appearing inside a comment, and a truncated or padded archive.
+  const tailStart = total - t.length
+  // Scan backward for the EOCD signature, accepting a candidate only if it is self-consistent:
+  //   - its comment runs exactly to the archive end (offset + 22 + comment length = end), and
+  //   - the central directory it describes ends exactly where it begins (cdOffset + cdSize = its
+  //     own offset; true of every archive this reader supports: no prefix, no zip64 records).
+  // A comment may contain the signature, even a whole fake EOCD ending at EOF; such a candidate
+  // fails the second test and the scan continues to the real record.
   let e = -1
   let candidates = 0
   for (let i = t.length - EOCD_MIN; i >= 0; i--) {
     if (tv.getUint32(i, true) !== SIG_EOCD) continue
     candidates++
-    if (i + EOCD_MIN + tv.getUint16(i + 20, true) === t.length) { e = i; break }
+    if (i + EOCD_MIN + tv.getUint16(i + 20, true) !== t.length) continue
+    if (i >= 20 && tv.getUint32(i - 20, true) === SIG_ZIP64_LOCATOR) throw new Error('zip: zip64 archives are not supported')
+    if (tv.getUint32(i + 16, true) + tv.getUint32(i + 12, true) !== tailStart + i) continue
+    e = i
+    break
   }
   if (e < 0) {
     throw new Error(candidates
-      ? `zip: end of central directory not found (${candidates} signature(s), none whose comment length ends at the archive end)`
+      ? `zip: end of central directory not found (${candidates} signature(s), none consistent: the comment length must reach the archive end and the central directory must end at the record)`
       : 'zip: end of central directory not found')
   }
-  if (e >= 20 && tv.getUint32(e - 20, true) === SIG_ZIP64_LOCATOR) throw new Error('zip: zip64 archives are not supported')
   const disk = tv.getUint16(e + 4, true)
   const cdDisk = tv.getUint16(e + 6, true)
   const count = tv.getUint16(e + 10, true)
@@ -99,7 +106,6 @@ export async function listZipEntries(src: ZipSource): Promise<ZipEntry[]> {
   if (disk !== 0 || cdDisk !== 0) throw new Error('zip: multi-disk archives are not supported')
   if (cdOffset + cdSize > total) throw new Error('zip: central directory lies outside the archive')
 
-  const tailStart = total - t.length
   const cd = cdOffset >= tailStart
     ? t.subarray(cdOffset - tailStart, cdOffset - tailStart + cdSize)
     : await exact(src, cdOffset, cdSize, 'central directory')

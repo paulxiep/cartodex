@@ -214,7 +214,10 @@ export function resolveColorScale(values: Iterable<number>, spec: ScaleSpec): Re
   }
   const ext = extent(arr) as [number, number]
 
-  switch (spec.type) {
+  // Switch on the type itself (a literal union), so the default branch's `never` check does not rely
+  // on TypeScript also narrowing the spec object.
+  const { type } = spec
+  switch (type) {
     case 'log': {
       const positive = arr.filter((v) => v > 0)
       if (positive.length === 0) {
@@ -300,12 +303,13 @@ export function resolveColorScale(values: Iterable<number>, spec: ScaleSpec): Re
     default:
       // Every scale type has a branch above; a new one fails to compile here instead of drawing as
       // linear by default.
-      return unhandledScale(spec)
+      return unhandledScale(type)
   }
 }
 
-function unhandledScale(spec: never): never {
-  throw new Error(`resolveColorScale: no branch for scale type ${JSON.stringify((spec as { type?: unknown }).type)}`)
+// Takes the discriminant, which the switch narrows to `never` once every type has a case.
+function unhandledScale(type: never): never {
+  throw new Error(`resolveColorScale: no branch for scale type ${JSON.stringify(type)}`)
 }
 
 /** Size scale: sqrt so encoded area (not radius) is proportional to value. */

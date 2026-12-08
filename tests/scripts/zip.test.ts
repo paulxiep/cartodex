@@ -131,9 +131,25 @@ describe('zip reader', () => {
     assert.deepEqual(await readZipEntry(src, entries[0]!), B)
   })
 
+  it('skips a whole fake EOCD that ends exactly at EOF inside the comment', async () => {
+    // Signature + 18 zero bytes as the entire 22-byte comment: the fake record's own comment length
+    // (0) reaches EOF, so only its central directory (offset 0, size 0, not ending at the record)
+    // gives it away. A comment-length check alone accepts it and lists no entries.
+    const fake = new Uint8Array(22)
+    new DataView(fake.buffer).setUint32(0, 0x06054b50, true)
+    const src = memorySource(buildZip([{ name: 'stored.txt', data: B, method: 0 }], { comment: fake }))
+    const entries = await listZipEntries(src)
+    assert.deepEqual(entries.map((e) => e.name), ['stored.txt'])
+    assert.deepEqual(await readZipEntry(src, entries[0]!), B)
+  })
+
+  it('reads an empty archive (a lone EOCD with an empty central directory)', async () => {
+    assert.deepEqual(await listZipEntries(memorySource(buildZip([]))), [])
+  })
+
   it('rejects an EOCD whose comment length does not reach the archive end', async () => {
     const zip = buildZip([{ name: 'a', data: B, method: 0 }], { comment: text('note'), commentLength: 9 })
-    await assert.rejects(listZipEntries(memorySource(zip)), /none whose comment length ends at the archive end/)
+    await assert.rejects(listZipEntries(memorySource(zip)), /none consistent/)
     const padded = new Uint8Array([...buildZip([{ name: 'a', data: B, method: 0 }]), 0, 0, 0])
     await assert.rejects(listZipEntries(memorySource(padded)), /comment length/)
   })
