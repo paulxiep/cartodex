@@ -1,0 +1,141 @@
+// Build-only zip reader: just enough to pull one member out of a large remote archive with HTTP
+// Range requests (End Of Central Directory from the tail, the central directory, then one member's
+// local header and data). Handles stored and deflate members only; zip64, encryption and multi-disk
+// archives are rejected with a clear error. A server that ignores Range (answers 200) is a hard
+// failure so a 100+ MB archive is never downloaded by accident. Never shipped to the browser.
+
+import { crc32, inflateRawSync } from 'node:zlib'
+import { getBytes } from './_shared'
+
+export interface ZipEntry {
+  name: string
+  /** 0 = stored, 8 = deflate */
+  method: number
+  compressedSize: number
+  size: number
+  crc32: number
+  /** offset of the local file header from the start of the archive */
+  localOffset: number
+}
+
+export interface RangeResult {
+  bytes: Uint8Array
+  /** full archive size when the server reported it */
+  total?: number
+}
+
+/** A random-access byte source. `range` is an HTTP Range value: `bytes=a-b` or `bytes=-n`. */
+export interface ZipSource {
+  readRange(range: string): Promise<RangeResult>
+  /** bytes transferred so far (for reporting) */
+  bytesRead: number
+}
+
+/** Range-read a remote archive. Fails if the server does not answer 206. */
+export function urlZipSource(url: string): ZipSource {
+  const src: ZipSource = {
+    bytesRead: 0,
+    async readRange(range) {
+      const r = await getBytes(url, { range })
+      if (r.status !== 206) {
+        throw new Error(
+          `zip: ${url} answered ${r.status} to "Range: ${range}" (need 206); refusing to download the whole archive`,
+        )
+      }
+      src.bytesRead += r.bytes.length
+      return r.total === undefined ? { bytes: r.bytes } : { bytes: r.bytes, total: r.total }
+    },
+  }
+  return src
+}
+
+const SIG_EOCD = 0x06054b50
+const SIG_ZIP64_LOCATOR = 0x07064b50
+const SIG_CENTRAL = 0x02014b50
+const SIG_LOCAL = 0x04034b50
+const EOCD_MIN = 22
+const MAX_TAIL = EOCD_MIN + 0xffff
+
+const view = (b: Uint8Array): DataView => new DataView(b.buffer, b.byteOffset, b.byteLength)
+
+async function exact(src: ZipSource, start: number, length: number, what: string): Promise<Uint8Array> {
+  if (length === 0) return new Uint8Array(0)
+  const { bytes } = await src.readRange(`bytes=${start}-${start + length - 1}`)
+  if (bytes.length !== length) throw new Error(`zip: ${what}: wanted ${length} bytes at ${start}, got ${bytes.length}`)
+  return bytes
+}
+
+/** List the archive's entries (central directory only; no member data is read). */
+export async function listZipEntries(src: ZipSource): Promise<ZipEntry[]> {
+  const tail = await src.readRange(`bytes=-${MAX_TAIL}`)
+  const total = tail.total
+  if (total === undefined) throw new Error('zip: server sent no Content-Range total')
+  const t = tail.bytes
+  const tv = view(t)
+  let e = -1
+  for (let i = t.length - EOCD_MIN; i >= 0; i--) {
+    if (tv.getUint32(i, true) === SIG_EOCD) { e = i; break }
+  }
+  if (e < 0) throw new Error('zip: end of central directory not found')
+  if (e >= 20 && tv.getUint32(e - 20, true) === SIG_ZIP64_LOCATOR) throw new Error('zip: zip64 archives are not supported')
+  const disk = tv.getUint16(e + 4, true)
+  const cdDisk = tv.getUint16(e + 6, true)
+  const count = tv.getUint16(e + 10, true)
+  const cdSize = tv.getUint32(e + 12, true)
+  const cdOffset = tv.getUint32(e + 16, true)
+  if (count === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
+    throw new Error('zip: zip64 archives are not supported (EOCD fields saturated)')
+  }
+  if (disk !== 0 || cdDisk !== 0) throw new Error('zip: multi-disk archives are not supported')
+  if (cdOffset + cdSize > total) throw new Error('zip: central directory lies outside the archive')
+
+  const tailStart = total - t.length
+  const cd = cdOffset >= tailStart
+    ? t.subarray(cdOffset - tailStart, cdOffset - tailStart + cdSize)
+    : await exact(src, cdOffset, cdSize, 'central directory')
+  const cv = view(cd)
+  const dec = new TextDecoder()
+  const out: ZipEntry[] = []
+  let p = 0
+  for (let n = 0; n < count; n++) {
+    if (p + 46 > cd.length || cv.getUint32(p, true) !== SIG_CENTRAL) throw new Error(`zip: bad central directory entry ${n}`)
+    const flags = cv.getUint16(p + 8, true)
+    const method = cv.getUint16(p + 10, true)
+    const crc = cv.getUint32(p + 16, true)
+    const csize = cv.getUint32(p + 20, true)
+    const size = cv.getUint32(p + 24, true)
+    const nameLen = cv.getUint16(p + 28, true)
+    const extraLen = cv.getUint16(p + 30, true)
+    const commentLen = cv.getUint16(p + 32, true)
+    const localOffset = cv.getUint32(p + 42, true)
+    const name = dec.decode(cd.subarray(p + 46, p + 46 + nameLen))
+    if (csize === 0xffffffff || size === 0xffffffff || localOffset === 0xffffffff) {
+      throw new Error(`zip: zip64 entry "${name}" is not supported`)
+    }
+    if (flags & 1) throw new Error(`zip: encrypted entry "${name}" is not supported`)
+    out.push({ name, method, compressedSize: csize, size, crc32: crc, localOffset })
+    p += 46 + nameLen + extraLen + commentLen
+  }
+  return out
+}
+
+/** Read, decompress and verify (size and CRC-32) one member. */
+export async function readZipEntry(src: ZipSource, entry: ZipEntry): Promise<Uint8Array> {
+  if (entry.method !== 0 && entry.method !== 8) {
+    throw new Error(`zip: "${entry.name}" uses compression method ${entry.method}; only stored (0) and deflate (8) are supported`)
+  }
+  const head = await exact(src, entry.localOffset, 30, `local header of "${entry.name}"`)
+  const hv = view(head)
+  if (hv.getUint32(0, true) !== SIG_LOCAL) throw new Error(`zip: bad local header for "${entry.name}"`)
+  const dataStart = entry.localOffset + 30 + hv.getUint16(26, true) + hv.getUint16(28, true)
+  const raw = await exact(src, dataStart, entry.compressedSize, `data of "${entry.name}"`)
+  const data = entry.method === 0 ? raw : new Uint8Array(inflateRawSync(raw))
+  if (data.length !== entry.size) {
+    throw new Error(`zip: "${entry.name}" is ${data.length} bytes after decompression, expected ${entry.size}`)
+  }
+  const crc = crc32(data)
+  if (crc !== entry.crc32) {
+    throw new Error(`zip: CRC-32 mismatch for "${entry.name}": got ${crc.toString(16)}, expected ${entry.crc32.toString(16)}`)
+  }
+  return data
+}

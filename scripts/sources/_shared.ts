@@ -101,3 +101,142 @@ export function simplify(coords: Position[], minStepDeg = 0.25): Position[] {
   }
   return out
 }
+
+// ── Binary fetch (archive range reads) ──────────────────────────────────────────────────────
+
+export interface BytesResult {
+  bytes: Uint8Array
+  status: number
+  /** full resource size, from `Content-Range: bytes a-b/TOTAL` when the server sent one */
+  total?: number
+}
+
+/** A single requested byte range: a closed interval (`bytes=a-b`) or the last n bytes (`bytes=-n`). */
+type RequestedRange = { kind: 'closed'; start: number; end: number } | { kind: 'suffix'; length: number }
+
+/** The interval a 206 response says it carries (`Content-Range: bytes a-b/total`, total may be `*`). */
+interface ContentRange {
+  start: number
+  end: number
+  total?: number
+}
+
+function parseRequestedRange(range: string): RequestedRange {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim())
+  if (m && m[1] !== '' && m[2] !== '' && Number(m[1]) <= Number(m[2])) {
+    return { kind: 'closed', start: Number(m[1]), end: Number(m[2]) }
+  }
+  if (m && m[1] === '' && m[2] !== '' && Number(m[2]) > 0) return { kind: 'suffix', length: Number(m[2]) }
+  throw new Error(`getBytes: unsupported Range "${range}" (one closed "bytes=a-b" or suffix "bytes=-n" range)`)
+}
+
+function parseContentRange(header: string | null): ContentRange | undefined {
+  const m = /^bytes (\d+)-(\d+)\/(\d+|\*)$/.exec((header ?? '').trim())
+  if (!m) return undefined
+  const start = Number(m[1])
+  const end = Number(m[2])
+  if (end < start) return undefined
+  return m[3] === '*' ? { start, end } : { start, end, total: Number(m[3]) }
+}
+
+/** Why a 206's interval is not the one requested, or undefined when it is. A closed request may be
+ *  cut short only at the end of the resource; a suffix request must end at the resource's last byte
+ *  and start `length` bytes before it (or at 0 for a shorter resource), so both need the total. */
+function rangeMismatch(req: RequestedRange, got: ContentRange): string | undefined {
+  const total = got.total
+  if (req.kind === 'closed') {
+    const end = total === undefined ? req.end : Math.min(req.end, total - 1)
+    return got.start === req.start && got.end === end ? undefined : `bytes ${req.start}-${end}`
+  }
+  if (total === undefined) return `a suffix of ${req.length} bytes with a known total`
+  const start = Math.max(0, total - req.length)
+  return got.start === start && got.end === total - 1 ? undefined : `bytes ${start}-${total - 1}`
+}
+
+/** A response that cannot be the requested bytes. Not retried: the server answered, wrongly. */
+class RangeResponseError extends Error {}
+
+/** Read exactly `expected` body bytes into a preallocated buffer. The stream is cancelled on the
+ *  first chunk that would overrun it, so a body longer than its declared interval (a chunked
+ *  response carries no Content-Length to reject up front) is never buffered past one chunk. A body
+ *  that ends short throws too. */
+async function readExactly(r: Response, expected: number, what: string): Promise<Uint8Array> {
+  const out = new Uint8Array(expected)
+  if (!r.body) {
+    if (expected === 0) return out
+    throw new RangeResponseError(`${what} has no body`)
+  }
+  const reader = r.body.getReader()
+  let n = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    if (n + value.length > expected) {
+      await reader.cancel().catch(() => undefined)
+      throw new RangeResponseError(`${what} sent more than ${expected} bytes; cancelled the body at ${n + value.length}`)
+    }
+    out.set(value, n)
+    n += value.length
+  }
+  if (n !== expected) throw new RangeResponseError(`${what} sent ${n} of ${expected} bytes`)
+  return out
+}
+
+/** GET a URL as bytes with the same headers and retry/backoff as `getText`.
+ *
+ *  With `range` (one closed `bytes=a-b` or suffix `bytes=-n` range) the response must be exactly
+ *  that interval, checked BEFORE the body is read, so a misbehaving server can never make the caller
+ *  buffer more than it asked for:
+ *    - 200 (Range ignored): the body is cancelled unread and an empty `bytes` is returned with
+ *      status 200, so the caller can fail loudly instead of downloading the whole resource.
+ *    - 206 whose `Content-Range` is missing or names a different interval, or whose
+ *      `Content-Length` disagrees with it: the body is cancelled unread and the call throws.
+ *    - 206 whose body runs past the interval (a chunked response has no Content-Length to check up
+ *      front): the stream is cancelled at the first chunk that overruns it, and the call throws.
+ *    - 206 whose body ends short of the interval: throws. */
+export async function getBytes(
+  url: string,
+  opts: { range?: string; attempts?: number; timeoutMs?: number } = {},
+): Promise<BytesResult> {
+  const { range, attempts = 3, timeoutMs = 30000 } = opts
+  const requested = range === undefined ? undefined : parseRequestedRange(range)
+  const headers: Record<string, string> = range ? { ...HEADERS, Range: range } : { ...HEADERS }
+  let lastErr: unknown
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const r = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) })
+      if (!r.ok) {
+        const body = await r.text().catch(() => '')
+        const snip = body.replace(/\s+/g, ' ').trim().slice(0, 120)
+        throw new Error(`status ${r.status}${snip ? `: ${snip}` : ''}`)
+      }
+      if (requested && r.status !== 206) {
+        await r.body?.cancel().catch(() => undefined)
+        return { bytes: new Uint8Array(0), status: r.status }
+      }
+      const got = parseContentRange(r.headers.get('content-range'))
+      if (requested) {
+        const refuse = async (why: string): Promise<never> => {
+          await r.body?.cancel().catch(() => undefined)
+          throw new RangeResponseError(`206 for "Range: ${range}" ${why}; refusing to read the body`)
+        }
+        if (!got) await refuse(`has no usable Content-Range (got "${r.headers.get('content-range') ?? ''}")`)
+        const want = rangeMismatch(requested, got!)
+        if (want) await refuse(`carries bytes ${got!.start}-${got!.end}, expected ${want}`)
+        const length = r.headers.get('content-length')
+        if (length !== null && Number(length) !== got!.end - got!.start + 1) {
+          await refuse(`declares Content-Length ${length} for a ${got!.end - got!.start + 1}-byte interval`)
+        }
+      }
+      const bytes = requested
+        ? await readExactly(r, got!.end - got!.start + 1, `206 for "Range: ${range}" (interval ${got!.start}-${got!.end})`)
+        : new Uint8Array(await r.arrayBuffer())
+      return { bytes, status: r.status, ...(got?.total !== undefined ? { total: got.total } : {}) }
+    } catch (e) {
+      if (e instanceof RangeResponseError) throw new Error(`${e.message} for ${url}`, { cause: e })
+      lastErr = e
+      if (i < attempts - 1) await sleep(400 * (i + 1))
+    }
+  }
+  throw new Error(`${(lastErr as Error).message} for ${url} (after ${attempts} attempts)`)
+}
