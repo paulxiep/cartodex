@@ -32,9 +32,24 @@ interface Bounds {
 const boundsCache = new WeakMap<Feature, Bounds>()
 
 function boxOf(f: Feature): BBox | null {
-  if (!f.geometry) return null
-  const [[w, s], [e, n]] = geoBounds(f)
-  const box: BBox = [w, s, e, n]
+  const geometry = f.geometry
+  if (!geometry) return null
+  let box: BBox
+  if (geometry.type === 'MultiPolygon') {
+    // geoBounds can lose whole polygons when it merges overlapping longitude ranges at the
+    // antimeridian. Enclose the individual spherical bounds, allowing all longitudes if one wraps.
+    box = [Infinity, Infinity, -Infinity, -Infinity]
+    for (const coordinates of geometry.coordinates) {
+      const [[w, s], [e, n]] = geoBounds({ type: 'Polygon', coordinates })
+      box[0] = Math.min(box[0], w > e ? -180 : w)
+      box[1] = Math.min(box[1], s)
+      box[2] = Math.max(box[2], w > e ? 180 : e)
+      box[3] = Math.max(box[3], n)
+    }
+  } else {
+    const [[w, s], [e, n]] = geoBounds(geometry)
+    box = [w, s, e, n]
+  }
   return box.every((v) => Number.isFinite(v)) ? box : null
 }
 

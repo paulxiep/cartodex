@@ -3,13 +3,22 @@
 // versioned DataCite record. The release is one 130 MB zip; the `1991_2020` 0.5 degree GeoTIFF and
 // `legend.txt` are range-read out of it (about 85 KB transferred). Every pin below is checked on
 // each fetch, so a new Figshare version or a changed member fails loudly instead of silently
-// changing the map. The builder that turns the grid into a snapshot is a separate step.
+// changing the map.
+//
+// `buildKoppen` is the thin builder: pinned inputs -> legend checked against the shared class table
+// (src/app/koppen-classes.ts) -> exact class partition (classPolygons.ts) -> partition check, which
+// must be clean -> the snapshot, one MultiPolygon per class with `properties.value` = code. The
+// geometry is the 0.5 degree cell lattice as is: no clip, no simplification (see M8 step 2's gate).
 
 import { createHash } from 'node:crypto'
 import { listZipEntries, readZipEntry, urlZipSource } from '../_zip'
 import type { ZipEntry } from '../_zip'
 import type { ClassGrid } from './adapters/classGrid'
+import { checkPartition, classGridToPolygons } from './adapters/classPolygons'
+import type { ClassFeatures } from './adapters/classPolygons'
 import { decodeClassGeoTiff } from './adapters/classRaster'
+import { KOPPEN_TABLE } from '../../../src/app/koppen-classes'
+import type { KoppenClass } from '../../../src/app/koppen-classes'
 
 export interface KoppenMemberPin {
   name: string
@@ -99,4 +108,49 @@ export async function fetchKoppenInputs(): Promise<{ grid: ClassGrid; legend: st
   checkSha(KOPPEN_LEGEND_PIN.name, legendBytes, KOPPEN_LEGEND_PIN)
   const grid = await decodeClassGeoTiff(tif)
   return { grid, legend: new TextDecoder().decode(legendBytes) }
+}
+
+const rgbHex = (rgb: [number, number, number]): string => `#${rgb.map((v) => v.toString(16).padStart(2, '0')).join('')}`
+
+/** Why the parsed legend differs from the shared class table (codes, symbols, descriptions, colours),
+ *  or an empty list when they agree. */
+export function legendTableMismatches(rows: KoppenLegendRow[], table: readonly KoppenClass[]): string[] {
+  const out: string[] = []
+  if (rows.length !== table.length) out.push(`legend has ${rows.length} classes, table ${table.length}`)
+  const byCode = new Map(rows.map((r) => [r.code, r]))
+  for (const c of table) {
+    const r = byCode.get(c.value)
+    if (!r) {
+      out.push(`class ${c.value} (${c.symbol}) missing from the legend`)
+      continue
+    }
+    const got = { symbol: r.symbol, description: r.description, color: rgbHex(r.rgb) }
+    const want = { symbol: c.symbol, description: c.description, color: c.color }
+    for (const k of ['symbol', 'description', 'color'] as const) {
+      if (got[k] !== want[k]) out.push(`class ${c.value} ${k}: legend "${got[k]}", table "${want[k]}"`)
+    }
+  }
+  return out
+}
+
+/** Fetch the pinned inputs and build the Koppen snapshot. Throws (so the build keeps the existing
+ *  snapshot) on any pin mismatch, a legend that disagrees with the class table, a raster code the
+ *  table does not define, or a partition check that is not clean. */
+export async function buildKoppen(): Promise<ClassFeatures> {
+  const { grid, legend } = await fetchKoppenInputs()
+  const drift = legendTableMismatches(parseKoppenLegend(legend), KOPPEN_TABLE)
+  if (drift.length) throw new Error(`koppen: legend.txt disagrees with src/app/koppen-classes.ts: ${drift.slice(0, 5).join('; ')}`)
+  const known = new Set(KOPPEN_TABLE.map((c) => c.value))
+  const unknown = new Set<number>()
+  for (const code of grid.codes) if (code !== 0 && !known.has(code)) unknown.add(code)
+  if (unknown.size) throw new Error(`koppen: raster codes not in the class table: ${[...unknown].sort((a, b) => a - b).join(', ')}`)
+
+  const { features, stats } = classGridToPolygons(grid)
+  const report = checkPartition(grid, features)
+  if (!report.ok) throw new Error(`koppen: partition check failed: ${report.errors.slice(0, 5).join('; ')}`)
+  console.log(
+    `  koppen: ${stats.classes} classes, ${stats.polygons} polygons, ${stats.vertices} vertices ` +
+      `(Beck et al. 2023, 1991-2020, ${1 / grid.cellsPerDegree} deg cells; partition check clean)`,
+  )
+  return features
 }

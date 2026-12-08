@@ -24,6 +24,7 @@ import { buildWinds } from './sources/environment/winds'
 import { buildCurrents } from './sources/environment/currents'
 import { buildElevation } from './sources/environment/elevation'
 import { buildSST } from './sources/environment/sst'
+import { buildKoppen } from './sources/environment/koppen'
 import { buildEarthquakes } from './sources/hazards/earthquakes'
 import { buildVolcanoes } from './sources/hazards/volcanoes'
 import { buildPlates } from './sources/hazards/plates'
@@ -139,8 +140,9 @@ async function buildMaritime(): Promise<void> {
   } else console.log('  cables: present, skipping (pnpm refresh-data to refresh)')
 }
 
-// Environment: winds + currents as streamline fields. Each is independent and self-guarding;
-// a source that is down is skipped (currents may defer without blocking winds) - never faked.
+// Environment: relief, climate zones, and the monthly fields (winds + currents as streamlines, SST).
+// Each is independent and self-guarding; a source that is down is skipped (currents may defer
+// without blocking winds) - never faked.
 async function buildEnvironment(): Promise<void> {
   // Elevation + bathymetry: real ETOPO1 relief contoured to hypsometric bands (M5). Self-guarding
   // like the fields below; a down ERDDAP keeps the existing snapshot rather than failing the build.
@@ -153,6 +155,20 @@ async function buildEnvironment(): Promise<void> {
       console.warn(`  elevation skipped, kept existing: ${(e as Error).message}`)
     }
   } else console.log('  elevation: present, skipping (pnpm refresh-data to refresh)')
+
+  // Koppen-Geiger climate zones (M8): a classified land surface, one MultiPolygon per class. Static
+  // (one pinned 1991-2020 baseline), so it is seeded once; every pin is verified on fetch, and a
+  // mismatch, an outage, or a failed partition check keeps the existing snapshot. 28 classes occur
+  // at 0.5 degrees, so far fewer means a degraded input.
+  if (FORCE || !present('koppen.json')) {
+    try {
+      const zones = await buildKoppen()
+      if (zones.features.length >= 20) write('koppen.json', zones)
+      else console.warn(`  koppen: only ${zones.features.length} classes, kept existing`)
+    } catch (e) {
+      console.warn(`  koppen skipped, kept existing: ${(e as Error).message}`)
+    }
+  } else console.log('  koppen: present, skipping (pnpm refresh-data to refresh)')
 
   // Month-resolved climatologies: winds, currents, and SST each write 12 snapshots (<id>-MM.json),
   // one per calendar month. The composer's month control picks which loads (lazy, one at a time). A

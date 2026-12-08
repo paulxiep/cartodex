@@ -13,6 +13,7 @@
 // Pure vocabulary only (no DOM/d3), so the Node producer can import this module.
 import type { CategoricalClass, DatasetKind, DivergingRamp, OrderedScaleType, RampRef } from '../engine/model'
 import type { Taxonomy } from './taxonomy'
+import { KOPPEN_CLASSES } from './koppen-classes'
 
 /** Thematic grouping for the composer. Open taxonomy: maritime/environment land in M3,
  *  hazards in M4. */
@@ -388,6 +389,21 @@ export const DATASETS: Record<string, Dataset> = {
     defaultScale: 'threshold',
     defaultThresholds: HYPSOMETRIC_LEVELS,
     defaultDiverging: HYPSOMETRIC_RAMP,
+    coversLand: true,
+  },
+  // ── Köppen-Geiger climate zones (M8): a classified land surface, one polygon set per class ──
+  koppen: {
+    id: 'koppen',
+    label: 'Köppen climate zones',
+    kind: 'surface',
+    domain: 'environment',
+    source: { mode: 'baked', snapshot: 'koppen.json' },
+    provider: 'Beck et al. 2023, Scientific Data (Figshare 10.6084/m9.figshare.21789074.v2)',
+    license: 'CC BY 4.0',
+    attribution:
+      'Climate zones: Köppen-Geiger 1991–2020, Beck et al. 2023 (CC BY 4.0, doi:10.6084/m9.figshare.21789074.v2) — 0.5° raster converted to class polygons',
+    defaultScale: 'categorical',
+    classes: KOPPEN_CLASSES,
     coversLand: true,
   },
   // ── Hazards (M4): earthquakes, volcanoes, plate boundaries ──────────────────────────────

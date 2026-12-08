@@ -224,6 +224,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(-
   border-radius: 8px;
 }
 .legend[hidden] { display: none; }
+/* The credit line wraps left of the legend column instead of running under it. */
+.stage:has(.legend:not([hidden])) .attribution { padding-right: 244px; }
 .legend-entry { display: flex; flex-direction: column; gap: 4px; }
 .legend-title { font-size: 11px; color: var(--ink); }
 .legend-strip {
@@ -260,10 +262,19 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(-
 .legend-class-label { min-width: 0; overflow-wrap: anywhere; }
 
 @media (max-width: 720px) {
-  .composer { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-  .panel { border-right: none; border-bottom: 1px solid var(--line); }
-  .legend { max-width: min(220px, 60vw); }
-  .legend-classes { max-height: min(160px, 28vh); }
+  /* The page scrolls instead of the panel: the stage comes first, then the controls at their natural
+     height. Inside the stage the map takes a fixed share of the viewport and nothing overlays it but
+     the small pills (loading, month); the legend and attribution follow the map in normal flow, so a
+     long class list never hides the map or the credit line. */
+  .composer { grid-template-columns: 1fr; grid-template-rows: auto auto; height: auto; min-height: 100vh; }
+  .stage { order: -1; display: flex; flex-direction: column; }
+  .map { position: relative; inset: auto; height: 60vh; height: 60dvh; min-height: 300px; }
+  .month-control { top: 12px; bottom: auto; }
+  .legend { position: static; max-width: none; margin: 8px 12px 0; }
+  .legend-classes { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); column-gap: 10px; max-height: min(160px, 28vh); }
+  .attribution,
+  .stage:has(.legend:not([hidden])) .attribution { position: static; padding-right: 12px; background: none; }
+  .panel { border-right: none; border-top: 1px solid var(--line); overflow-y: visible; }
 }
 
 /* ── Version badge (links to the changelog) ────────────────── */
