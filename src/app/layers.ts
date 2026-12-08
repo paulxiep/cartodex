@@ -9,7 +9,8 @@
 
 import type { FeatureCollection } from 'geojson'
 import { loadCountries, getChannel } from '../engine'
-import type { ChannelId, ResolvedLayer, ScaleSpec, ScaleType } from '../engine'
+import type { ChannelId, OrderedScaleType, ResolvedLayer, ScaleSpec } from '../engine'
+import { scaleSpecFor } from './scale-policy'
 import { DATASETS, LANE_TAXONOMY, PORT_TAXONOMY } from './catalog'
 import type { Dataset } from './catalog'
 import { markerStyleFor, PLATE_STYLE, SEA_BLUE, CABLE_AMBER, WINDS_COLOR, CURRENTS_COLOR } from './layer-styles'
@@ -22,7 +23,7 @@ import type { Tier } from './tiers'
 export interface Binding {
   channel: ChannelId
   dataset: string
-  scale?: ScaleType
+  scale?: OrderedScaleType
 }
 
 /** A colour-channel legend source: the dataset label plus the resolved layer's values + scale,
@@ -71,13 +72,6 @@ async function countriesAt(tier: Tier): Promise<FeatureCollection> {
   }
 }
 
-function scaleSpecFor(ds: Dataset, channel: ChannelId, override?: ScaleType): ScaleSpec {
-  const type = override ?? ds.defaultScale ?? getChannel(channel).defaultScaleType
-  // A dataset may pin explicit threshold breaks (hypsometric levels) and a diverging ramp
-  // (sea/land relief); both flow into the scale so bands align to levels and colour to sea level.
-  return { type, ramp: ds.defaultRamp, thresholds: ds.defaultThresholds, diverging: ds.defaultDiverging }
-}
-
 // `bordersOnly` drops the land fill so a background surface (relief/bathymetry) shows through
 // with country outlines drawn on top of it; the darker stroke reads over bright hypsometric
 // colour. Normal maps keep the opaque land fill over the sphere.
@@ -106,7 +100,7 @@ async function resolveSurface(b: Binding, month: number | undefined, fine: boole
     features: d.features,
     values: d.values,
     valueDomain: d.domain,
-    scale: scaleSpecFor(ds, 'surface', b.scale),
+    scale: scaleSpecFor(ds, getChannel('surface').defaultScaleType, b.scale),
     style: { opacity: 1 },
   }
 }
@@ -127,7 +121,7 @@ async function resolveRegion(choro: Binding | undefined, area: Binding | undefin
     const rv = await loadRegionValues(ds)
     layer.values = rv.values
     layer.valueDomain = rv.domain
-    layer.scale = scaleSpecFor(ds, 'choropleth', choro.scale)
+    layer.scale = scaleSpecFor(ds, getChannel('choropleth').defaultScaleType, choro.scale)
   }
   if (area) {
     const ds = DATASETS[area.dataset]!

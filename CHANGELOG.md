@@ -3,6 +3,22 @@
 Changes to the maps you see and interact with, newest first. This project follows
 [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Climate zones
+- A world map of Köppen climate zones: every place on land coloured by its climate, from rainforest
+  and desert to tundra and ice cap, for 1991–2020 (Beck et al. 2023). Hover a zone to see its name;
+  the legend lists every zone on the map.
+- It works as a backdrop under the other layers, on every view, and has its own card in the gallery.
+
+### Sharper relief and sea temperature
+- Elevation and sea-surface temperature were drawn slightly off position; they now line up with the
+  coastlines, and sea temperature no longer shows a thin gap where the map wraps at the date line.
+
+### Phones
+- On narrow screens the map now shows above the controls, with its legend and credits below it,
+  instead of disappearing.
+
 ## [0.1.3] - 2026-09-16
 
 A performance pass. The maps open faster and stay responsive as you zoom, showing the same places and

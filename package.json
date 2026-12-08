@@ -18,8 +18,9 @@
     "refresh-data": "tsx scripts/build-data.ts --force",
     "gen-docs": "tsx scripts/gen-docs.ts",
     "preview": "vite preview",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json",
-    "lint": "eslint ."
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json && tsc -p tsconfig.test.json",
+    "lint": "eslint .",
+    "test": "tsx --test \"tests/**/*.test.ts\""
   },
   "dependencies": {
     "d3-array": "^3.2.4",
@@ -48,6 +49,7 @@
     "d3-contour": "^4.0.2",
     "d3-geo-projection": "^4.0.0",
     "eslint": "^10.6.0",
+    "geotiff": "3.0.5",
     "globals": "^17.7.0",
     "lerc": "^4.1.1",
     "topojson-server": "^3.0.1",

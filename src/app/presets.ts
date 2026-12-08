@@ -1,6 +1,6 @@
 // Named (view × bindings) combinations - the cells the gallery showcases. Each preset is
-// just data; it deep-links into the composer via the URL hash (toHash). Curated to a spread of
-// nine that spans the four views, the major channels, and distinct domains.
+// just data; it deep-links into the composer via the URL hash (toHash). Curated to a spread that
+// spans the four views, the major channels, and distinct domains.
 
 import type { ViewId } from '../engine'
 import type { Binding } from './layers'
@@ -55,6 +55,17 @@ export const PRESETS: Preset[] = [
     view: 'equirectangular',
     bindings: [
       { channel: 'surface', dataset: 'elevation' },
+      { channel: 'base', dataset: 'land' },
+    ],
+  },
+  {
+    id: 'koppen-climate',
+    label: 'Köppen climate zones',
+    description:
+      'The world in 28 Köppen-Geiger climate classes for 1991–2020, from rainforest to ice cap, on an equal-area map so zones compare by size (Beck et al. 2023, CC BY 4.0). The map preserves the source’s 0.5° cells, including coastal cells that extend over water and classified cells across the Caspian Sea.',
+    view: 'equal-earth',
+    bindings: [
+      { channel: 'surface', dataset: 'koppen' },
       { channel: 'base', dataset: 'land' },
     ],
   },

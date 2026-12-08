@@ -11,7 +11,7 @@
 
 import { geoBounds, geoDistance } from 'd3-geo'
 import type { GeoProjection } from 'd3-geo'
-import type { Feature } from 'geojson'
+import type { Feature, Geometry } from 'geojson'
 import type { RenderContext, ResolvedLayer } from '../types'
 
 const DEG = Math.PI / 180
@@ -31,10 +31,42 @@ interface Bounds {
 
 const boundsCache = new WeakMap<Feature, Bounds>()
 
+// The single-part geometries a feature is made of. geoBounds merges the longitude ranges of a
+// multi-part geometry, and at the antimeridian that merge can collapse overlapping parts to a sliver
+// (Russia's 50m/10m outline came back 3-6 degrees wide near -172), so parts are bounded one by one.
+function partsOf(g: Geometry): Geometry[] {
+  switch (g.type) {
+    case 'MultiPolygon':
+      return g.coordinates.map((coordinates) => ({ type: 'Polygon', coordinates }))
+    case 'MultiLineString':
+      return g.coordinates.map((coordinates) => ({ type: 'LineString', coordinates }))
+    case 'MultiPoint':
+      return g.coordinates.map((coordinates) => ({ type: 'Point', coordinates }))
+    case 'GeometryCollection':
+      return g.geometries.flatMap(partsOf)
+    default:
+      return [g]
+  }
+}
+
 function boxOf(f: Feature): BBox | null {
   if (!f.geometry) return null
-  const [[w, s], [e, n]] = geoBounds(f)
-  const box: BBox = [w, s, e, n]
+  const parts = partsOf(f.geometry)
+  let box: BBox
+  if (parts.length === 1) {
+    const [[w, s], [e, n]] = geoBounds(parts[0]!)
+    box = [w, s, e, n] // a single part may cross the antimeridian (w > e); the culls keep such boxes
+  } else {
+    // Enclose the parts' own spherical bounds, allowing all longitudes if one of them wraps.
+    box = [Infinity, Infinity, -Infinity, -Infinity]
+    for (const part of parts) {
+      const [[w, s], [e, n]] = geoBounds(part)
+      box[0] = Math.min(box[0], w > e ? -180 : w)
+      box[1] = Math.min(box[1], s)
+      box[2] = Math.max(box[2], w > e ? 180 : e)
+      box[3] = Math.max(box[3], n)
+    }
+  }
   return box.every((v) => Number.isFinite(v)) ? box : null
 }
 

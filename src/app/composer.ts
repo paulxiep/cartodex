@@ -7,7 +7,8 @@
 
 import { createMap, getView, compatible, VIEW_LIST, CHANNEL_LIST } from '../engine'
 import { VIEW_META } from '../engine/views/meta'
-import type { Channel, ChannelId, MapHandle, ScaleType, ViewId } from '../engine'
+import type { Channel, ChannelId, MapHandle, ViewId } from '../engine'
+import { scaleOverrideFor } from './scale-policy'
 import { buildLayers, bindingKey, attributionsFor, tierChangeAffects } from './layers'
 import type { Binding } from './layers'
 import { DEFAULT_TIER, tierFor } from './tiers'
@@ -131,10 +132,11 @@ function parseHash(hash: string, fallback: State): State {
     const items = raw.split(',').filter(Boolean)
     const chosen = channel.capacity === 'single' ? items.slice(0, 1) : items
     for (const item of chosen) {
-      const [dataset, scale] = item.split(':')
+      const [dataset, suffix] = item.split(':')
       const ds = dataset ? DATASETS[dataset] : undefined
       if (!ds || ds.kind !== channel.datasetKind) continue
-      bindings.push({ channel: channel.id, dataset: ds.id, ...(scale ? { scale: scale as ScaleType } : {}) })
+      const scale = scaleOverrideFor(ds, suffix)
+      bindings.push({ channel: channel.id, dataset: ds.id, ...(scale ? { scale } : {}) })
     }
   }
   return bindings.length ? { view, bindings, month } : fallback
