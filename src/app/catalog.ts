@@ -11,7 +11,7 @@
 // erased at runtime, so this stays Node-safe.
 
 // Pure vocabulary only (no DOM/d3), so the Node producer can import this module.
-import type { DatasetKind, DivergingRamp, RampRef, ScaleType } from '../engine/model'
+import type { CategoricalClass, DatasetKind, DivergingRamp, OrderedScaleType, RampRef } from '../engine/model'
 import type { Taxonomy } from './taxonomy'
 
 /** Thematic grouping for the composer. Open taxonomy: maritime/environment land in M3,
@@ -55,7 +55,33 @@ export type DataSource =
   | { mode: 'baked'; snapshot: string } // re-hosted open snapshot; basename under public/data/
   | { mode: 'client'; url: string; join: { sourceKey: string; geomKey: string } }
 
-export interface Dataset {
+/** Colour defaults for a dataset whose values are magnitudes: an ordered scale type the binding may
+ *  override, plus the ramp, breaks, and diverging split it draws with. Carries no class table. */
+interface OrderedColorDefaults {
+  /** default colour scale type when bound to a colour channel; size channels always use sqrt. */
+  defaultScale?: OrderedScaleType
+  /** default colour ramp: a d3-scale-chromatic scheme name or an explicit CSS stop-list. */
+  defaultRamp?: RampRef
+  /** `surface`/`threshold`: explicit band breaks (also the producer's contour levels) so the
+   *  colour buckets align to the baked bands rather than quantile-derived ones. */
+  defaultThresholds?: number[]
+  /** `surface`: a diverging colour ramp whose two sides meet at a pivot (sea level for relief). */
+  defaultDiverging?: DivergingRamp
+  classes?: never
+}
+
+/** Colour for a dataset whose values are class codes: the categorical scale is a property of the
+ *  data (never overridden), and the class table it draws with is required. No ramp or breaks. */
+interface CategoricalColor {
+  defaultScale: 'categorical'
+  /** the code book: each class's code, label, and colour (fill, legend, and tooltip read it). */
+  classes: readonly CategoricalClass[]
+  defaultRamp?: never
+  defaultThresholds?: never
+  defaultDiverging?: never
+}
+
+interface DatasetBase {
   id: string
   label: string
   kind: DatasetKind
@@ -65,15 +91,6 @@ export interface Dataset {
   provider: string
   license: string
   attribution: string
-  /** default colour scale type when bound to a colour channel; size channels always use sqrt. */
-  defaultScale?: ScaleType
-  /** default colour ramp: a d3-scale-chromatic scheme name or an explicit CSS stop-list. */
-  defaultRamp?: RampRef
-  /** `surface`/`threshold`: explicit band breaks (also the producer's contour levels) so the
-   *  colour buckets align to the baked bands rather than quantile-derived ones. */
-  defaultThresholds?: number[]
-  /** `surface`: a diverging colour ramp whose two sides meet at a pivot (sea level for relief). */
-  defaultDiverging?: DivergingRamp
   /** `surface`: the field has land values (relief), so the base drops its land fill and the surface
    *  shows through. Omit for ocean-only surfaces (SST) so land keeps its normal fill. */
   coversLand?: boolean
@@ -93,6 +110,10 @@ export interface Dataset {
   hasFineTier?: boolean
 }
 
+/** A dataset row. Its colour defaults are either ordered (magnitudes) or categorical (class codes);
+ *  a categorical row without a class table does not compile. */
+export type Dataset = DatasetBase & (OrderedColorDefaults | CategoricalColor)
+
 // ── World Bank WDI indicator table (shared with the producer) ─────────────────────────────
 // `id` is the dataset id and the wdi-<id>.json snapshot basename; `code` is the WB v2 code;
 // `ramp` is the default colour ramp; `scale` overrides the default (linear) where the data is
@@ -103,7 +124,7 @@ export interface WdiIndicator {
   code: string
   domain: DomainId
   ramp: string
-  scale?: ScaleType
+  scale?: OrderedScaleType
   /** signed indicator: a diverging ramp around a pivot (zero) so sign reads at a glance; overrides
    *  `ramp` for the fill. The default `linear` scale renders it as continuous half-ramps. */
   diverging?: DivergingRamp

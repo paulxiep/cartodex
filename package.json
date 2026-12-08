@@ -18,8 +18,9 @@
     "refresh-data": "tsx scripts/build-data.ts --force",
     "gen-docs": "tsx scripts/gen-docs.ts",
     "preview": "vite preview",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json",
-    "lint": "eslint ."
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json && tsc -p tsconfig.test.json",
+    "lint": "eslint .",
+    "test": "tsx --test \"tests/**/*.test.ts\""
   },
   "dependencies": {
     "d3-array": "^3.2.4",

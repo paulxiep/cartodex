@@ -20,8 +20,13 @@ export type {
   Channel,
   DatasetKind,
   ScaleType,
+  OrderedScaleType,
+  NominalScaleType,
+  CategoricalClass,
   MarkerShape,
   ScaleSpec,
+  OrderedScaleSpec,
+  CategoricalScaleSpec,
   RampRef,
   DivergingRamp,
 } from './model'

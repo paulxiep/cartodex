@@ -240,10 +240,30 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(-
   color: var(--muted);
 }
 .legend-pivot { color: var(--ink); }
+/* Categorical class list: compact chip + label rows, scroll-capped so 30 classes stay usable. */
+.legend-classes {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: min(240px, 35vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.legend-class { display: flex; align-items: center; gap: 6px; font-size: 10px; line-height: 1.2; color: var(--muted); }
+.legend-chip {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  border: 1px solid rgba(0, 0, 0, 0.35);
+}
+.legend-class-label { min-width: 0; overflow-wrap: anywhere; }
 
 @media (max-width: 720px) {
   .composer { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .panel { border-right: none; border-bottom: 1px solid var(--line); }
+  .legend { max-width: min(220px, 60vw); }
+  .legend-classes { max-height: min(160px, 28vh); }
 }
 
 /* ── Version badge (links to the changelog) ────────────────── */

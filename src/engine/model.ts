@@ -1,5 +1,5 @@
-// Dependency-free core vocabulary: the enums and small interfaces that describe the map
-// model (primitives, channels, dataset kinds, scales) with NO imports - not d3, not geojson,
+// Dependency-free core vocabulary: the enums, small interfaces, and pure predicates over them that
+// describe the map model (primitives, channels, dataset kinds, scales) with NO imports - not d3, not geojson,
 // not DOM. This lets pure consumers (the app catalog, the Node data producer) share the
 // exact same types without dragging the DOM-dependent engine (render/primitives) into a
 // non-DOM TypeScript program. types.ts re-exports these alongside the DOM/d3-bound types.
@@ -34,12 +34,36 @@ export type ChannelCapacity = 'single' | 'multi' | 'structural'
  *   pair   - flow endpoints (two point ids).
  *   grid    - a gridded vector field (winds, currents), baked to streamline LineStrings.
  *   lines   - a baked LineString network (shipping lanes), drawn as context geometry.
- *   surface - a baked scalar field (elevation, SST), contoured to value-carrying polygon bands.
+ *   surface - value-carrying polygons drawn as a full-map background: contoured scalar bands
+ *             (elevation, SST) or classified areas (climate zones).
  */
 export type DatasetKind = 'region' | 'point' | 'pair' | 'grid' | 'lines' | 'surface'
 
-/** How a value column maps to a color/size channel. `sqrt` is the size default. */
-export type ScaleType = 'linear' | 'log' | 'quantile' | 'threshold' | 'sqrt'
+/** Scale types over an ordered numeric domain. `sqrt` is the size default. These are the only
+ *  types a binding may override with, and only on a dataset whose own scale is ordered. */
+export type OrderedScaleType = 'linear' | 'log' | 'quantile' | 'threshold' | 'sqrt'
+
+/** Scale types over unordered codes: the value names a class, it is not a magnitude. A nominal
+ *  scale is a property of the data, so it is never offered as an override. */
+export type NominalScaleType = 'categorical'
+
+/** How a value column maps to a color/size channel. */
+export type ScaleType = OrderedScaleType | NominalScaleType
+
+const NOMINAL_SCALE_TYPES: ReadonlySet<ScaleType> = new Set<NominalScaleType>(['categorical'])
+
+/** Whether a scale type is nominal (class codes) rather than ordered (magnitudes). */
+export function isNominalScale(type: ScaleType): type is NominalScaleType {
+  return NOMINAL_SCALE_TYPES.has(type)
+}
+
+/** One declared class of a categorical scale: its code, its reader-facing label, and its colour.
+ *  The class table is the single source of truth for fill, legend, and tooltip. */
+export interface CategoricalClass {
+  value: number
+  label: string
+  color: string
+}
 
 /** Marker glyph for the `point` primitive: distinguishes overlaid point datasets by shape as well
  *  as colour (airports vs volcanoes vs quakes vs cities). `triangle` is point-up. */
@@ -71,8 +95,9 @@ export interface DivergingRamp {
   above: RampRef
 }
 
-export interface ScaleSpec {
-  type: ScaleType
+/** A scale over an ordered numeric domain. */
+export interface OrderedScaleSpec {
+  type: OrderedScaleType
   /** color ramp: a d3-scale-chromatic scheme name or an explicit CSS stop-list; ignored by `sqrt`. */
   ramp?: RampRef
   /** explicit breakpoints for `threshold`; if unset, quantile-derived. */
@@ -86,6 +111,15 @@ export interface ScaleSpec {
   robust?: boolean | [number, number]
 }
 
+/** A scale over class codes: each value is looked up in `classes`; there is no interpolation and
+ *  no domain. A code with no declared class is no-data. */
+export interface CategoricalScaleSpec {
+  type: 'categorical'
+  classes: readonly CategoricalClass[]
+}
+
+export type ScaleSpec = OrderedScaleSpec | CategoricalScaleSpec
+
 /**
  * A channel definition. `encodes` names the visual variable the dataset values drive;
  * `defaultScaleType` is the scale used when neither the dataset nor the binding specifies
@@ -98,7 +132,7 @@ export interface Channel {
   readonly capacity: ChannelCapacity
   readonly encodes: 'color' | 'size' | 'width' | 'none'
   readonly datasetKind?: DatasetKind
-  readonly defaultScaleType: ScaleType
+  readonly defaultScaleType: OrderedScaleType
   /** When set, the channel is only meaningful on views with a matching flag (e.g. `area`
    *  needs an equal-area base). Checked by `compatible(view, channel)`. */
   readonly requiresEqualArea?: boolean
