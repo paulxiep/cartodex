@@ -13,6 +13,7 @@
 // Pure vocabulary only (no DOM/d3), so the Node producer can import this module.
 import type { CategoricalClass, DatasetKind, DivergingRamp, OrderedScaleType, RampRef } from '../engine/model'
 import type { Taxonomy } from './taxonomy'
+import type { GeographyId } from './geographies'
 import { KOPPEN_CLASSES } from './koppen-classes'
 
 /** Thematic grouping for the composer. Open taxonomy: maritime/environment land in M3,
@@ -109,6 +110,10 @@ interface DatasetBase {
    *  coarse default (WP-2 lazy geometry). The plain snapshot is the coarse tier. Heavy line/surface
    *  layers only (rivers today), so the world-fit view draws light geometry and detail loads on zoom. */
   hasFineTier?: boolean
+  /** `region`: the geography whose unit ids the values are keyed by (default `'modern'`, ISO
+   *  numeric countries). A region dataset binds only while its geography is active. Read for
+   *  region datasets only. */
+  units?: GeographyId
 }
 
 /** A dataset row. Its colour defaults are either ordered (magnitudes) or categorical (class codes);

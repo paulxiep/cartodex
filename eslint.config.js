@@ -6,7 +6,8 @@ import tseslint from 'typescript-eslint'
 import globals from 'globals'
 
 export default tseslint.config(
-  { ignores: ['dist/**', 'public/data/**', 'deploy/**'] },
+  // `*.local/` folders are gitignored scratch (measurement scripts, downloaded inputs), not project code.
+  { ignores: ['dist/**', 'public/data/**', 'deploy/**', '**/*.local/**'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

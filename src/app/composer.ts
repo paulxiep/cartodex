@@ -7,43 +7,30 @@
 
 import { createMap, getView, compatible, VIEW_LIST, CHANNEL_LIST } from '../engine'
 import { VIEW_META } from '../engine/views/meta'
-import type { Channel, ChannelId, MapHandle, ViewId } from '../engine'
-import { scaleOverrideFor } from './scale-policy'
-import { buildLayers, bindingKey, attributionsFor, tierChangeAffects } from './layers'
-import type { Binding } from './layers'
+import type { Channel, MapHandle, ViewId } from '../engine'
+import { bindable } from './binding-policy'
+import { DEFAULT_GEOGRAPHY } from './geographies'
+import { parseHash, normalizeState, taxonomyFor } from './hash'
+import { buildLayers, bindingKey, tierChangeAffects } from './layers'
 import { DEFAULT_TIER, tierFor } from './tiers'
 import type { Tier } from './tiers'
 import { renderLegend } from './legend'
-import { DATASETS, datasetsOfKind, DOMAIN_ORDER, DOMAIN_LABELS, LANE_TAXONOMY, PORT_TAXONOMY } from './catalog'
+import { DATASETS, datasetsOfKind, DOMAIN_ORDER, DOMAIN_LABELS } from './catalog'
 import type { Dataset } from './catalog'
-import { applySelection, normalizeSelection } from './taxonomy'
-import type { Taxonomy } from './taxonomy'
+import { applySelection } from './taxonomy'
 import { PRESETS } from './presets'
 import { toHash, defaultMonth } from './state'
-import type { State } from './state'
+import type { Binding, State } from './state'
 import { VERSION } from './version'
 
-const DEFAULT: State = { view: PRESETS[0]!.view, bindings: PRESETS[0]!.bindings, month: PRESETS[0]!.month ?? defaultMonth() }
+const DEFAULT: State = {
+  view: PRESETS[0]!.view,
+  geo: DEFAULT_GEOGRAPHY,
+  bindings: PRESETS[0]!.bindings,
+  month: PRESETS[0]!.month ?? defaultMonth(),
+}
 
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
-
-// Channels whose multi-select is a hierarchy. The taxonomy processor (taxonomy.ts) does the work;
-// the composer just supplies the right taxonomy per channel (empty → flat multi-select).
-const CHANNEL_TAXONOMY: Partial<Record<ChannelId, Taxonomy>> = { lane: LANE_TAXONOMY, marker: PORT_TAXONOMY }
-const taxonomyFor = (channel: ChannelId): Taxonomy => CHANNEL_TAXONOMY[channel] ?? {}
-
-/** Make a parsed state consistent: normalize each taxonomy channel's selection (e.g. a deep-link
- *  with only a parent expands to its subtree). Non-taxonomy bindings (with scales) are untouched. */
-function normalizeState(s: State): State {
-  let bindings = s.bindings
-  for (const channel of Object.keys(CHANNEL_TAXONOMY) as ChannelId[]) {
-    const ids = bindings.filter((b) => b.channel === channel).map((b) => b.dataset)
-    if (!ids.length) continue
-    const norm = [...normalizeSelection(taxonomyFor(channel), ids)]
-    bindings = [...bindings.filter((b) => b.channel !== channel), ...norm.map((dataset) => ({ channel, dataset }))]
-  }
-  return { ...s, bindings }
-}
 
 // Group a channel's candidate datasets by domain, in taxonomy order, for <optgroup>s.
 function byDomain(datasets: Dataset[]): Array<{ label: string; datasets: Dataset[] }> {
@@ -112,36 +99,6 @@ function channelSlotHtml(ch: Channel): string {
     </div>`
 }
 
-// Parse a URL hash into composer State, validating against the engine's view/channel registries and
-// the dataset catalog (dropping anything stale). Lives here, not in state.ts, so state.ts stays
-// engine/d3-free for the gallery; the composer already imports the engine.
-function parseHash(hash: string, fallback: State): State {
-  const params = new URLSearchParams(hash.replace(/^#/, ''))
-  const viewRaw = params.get('view')
-  const view = VIEW_LIST.some((v) => v.id === viewRaw) ? (viewRaw as ViewId) : fallback.view
-  const monthRaw = Number(params.get('month'))
-  const month = Number.isInteger(monthRaw) && monthRaw >= 1 && monthRaw <= 12 ? monthRaw : fallback.month
-  const bindings: Binding[] = []
-  for (const channel of CHANNEL_LIST) {
-    const raw = params.get(channel.id)
-    if (raw == null) continue
-    if (channel.id === 'base') {
-      bindings.push({ channel: 'base', dataset: 'land' })
-      continue
-    }
-    const items = raw.split(',').filter(Boolean)
-    const chosen = channel.capacity === 'single' ? items.slice(0, 1) : items
-    for (const item of chosen) {
-      const [dataset, suffix] = item.split(':')
-      const ds = dataset ? DATASETS[dataset] : undefined
-      if (!ds || ds.kind !== channel.datasetKind) continue
-      const scale = scaleOverrideFor(ds, suffix)
-      bindings.push({ channel: channel.id, dataset: ds.id, ...(scale ? { scale } : {}) })
-    }
-  }
-  return bindings.length ? { view, bindings, month } : fallback
-}
-
 export async function mountComposer(root: HTMLElement): Promise<void> {
   root.innerHTML = `
     <aside class="panel">
@@ -187,6 +144,9 @@ export async function mountComposer(root: HTMLElement): Promise<void> {
   // Bindings whose dataset failed to load this render (snapshot missing / source down). The
   // selection stays so it recovers on retry, but the slot is flagged.
   const unavailable = new Set<string>()
+  // Attributions of the sources the last render drew (from the build, so a failed source is not
+  // credited and a half-drawn base credits only the half that drew).
+  let credits: string[] = []
 
   // View picker
   for (const v of VIEW_LIST) {
@@ -270,7 +230,7 @@ export async function mountComposer(root: HTMLElement): Promise<void> {
     if (pendingView) return
     const next = tierFor(z.k, baseTier, !!getView(z.view).rotatable)
     if (next === baseTier) return
-    const affected = tierChangeAffects(renderable(), baseTier, next)
+    const affected = tierChangeAffects(renderable(), baseTier, next, state.geo)
     baseTier = next
     if (affected) void apply(false)
   }
@@ -283,11 +243,17 @@ export async function mountComposer(root: HTMLElement): Promise<void> {
     const token = ++applyToken
     const active = renderable()
     loadingEl.hidden = false
-    const { layers, failed, legends } = await buildLayers(active, state.month, baseTier)
+    const { layers, failed, legends, credits: drew } = await buildLayers(active, {
+      tier: baseTier,
+      geo: state.geo,
+      month: state.month,
+      year: state.year,
+    })
     if (token !== applyToken) return // a newer apply superseded this one
     loadingEl.hidden = true
     unavailable.clear()
     for (const k of failed) unavailable.add(k)
+    credits = drew
     if (!handle) handle = createMap(mapEl, { view: state.view, layers, onZoom })
     else {
       if (pendingView) handle.setView(state.view)
@@ -302,6 +268,13 @@ export async function mountComposer(root: HTMLElement): Promise<void> {
   async function setView(view: ViewId): Promise<void> {
     state = { ...state, view }
     await apply(true)
+  }
+
+  // Whether `datasetId` may be bound to `ch` on the active geography ('' is the "none" option).
+  function bindableHere(ch: Channel, datasetId: string): boolean {
+    if (!datasetId) return true
+    const ds = DATASETS[datasetId]
+    return ds !== undefined && bindable(ch, ds, state.geo)
   }
 
   function refreshControls(): void {
@@ -323,11 +296,16 @@ export async function mountComposer(root: HTMLElement): Promise<void> {
       } else if (ch.capacity === 'single') {
         const sel = slot.querySelector<HTMLSelectElement>('select[data-role="single"]')!
         sel.disabled = !ok
+        // A dataset the active geography cannot bind (another geography's units, a nominal dataset on
+        // a size channel) is listed but not selectable; the empty "none" option always is.
+        sel.querySelectorAll<HTMLOptionElement>('option').forEach((opt) => {
+          opt.disabled = !bindableHere(ch, opt.value)
+        })
         sel.value = mine[0]?.dataset ?? ''
       } else {
         const chosen = new Set(mine.map((b) => b.dataset))
         slot.querySelectorAll<HTMLInputElement>('input[data-role="multi"]').forEach((input) => {
-          input.disabled = !ok
+          input.disabled = !ok || !bindableHere(ch, input.value)
           input.checked = chosen.has(input.value)
         })
       }
@@ -337,8 +315,7 @@ export async function mountComposer(root: HTMLElement): Promise<void> {
     monthEl.hidden = !temporalActive
     monthSel.value = String(state.month)
 
-    const attrs = attributionsFor(renderable().filter((b) => DATASETS[b.dataset] || b.channel === 'base'))
-    attrEl.textContent = attrs.length ? attrs.join('  ·  ') : ''
+    attrEl.textContent = credits.join('  ·  ')
   }
 
   window.addEventListener('hashchange', () => {

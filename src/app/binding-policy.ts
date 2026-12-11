@@ -1,0 +1,21 @@
+// Binding policy: whether a dataset may be placed in a channel on a geography. Pure (types plus the
+// engine's dependency-free vocabulary and the pure registries), so the hash parser, the state
+// normalizer, the composer's option list and the Node tests share ONE rule.
+//   - The dataset's kind is the kind the channel binds (a structural channel binds none).
+//   - A region dataset joins to one geography's unit ids, so it binds only on that geography.
+//   - Nominal values are class codes, not magnitudes: only a colour channel can encode them.
+
+import { isNominalScale } from '../engine/model'
+import type { Channel } from '../engine/model'
+import type { Dataset } from './catalog'
+import type { GeographyId } from './geographies'
+
+// Region rows that name no geography predate geographies: they are keyed by ISO numeric countries.
+const LEGACY_UNITS: GeographyId = 'modern'
+
+export function bindable(channel: Channel, ds: Dataset, geo: GeographyId): boolean {
+  if (channel.datasetKind === undefined || channel.datasetKind !== ds.kind) return false
+  if (ds.kind === 'region' && (ds.units ?? LEGACY_UNITS) !== geo) return false
+  if (channel.encodes !== 'color' && ds.defaultScale !== undefined && isNominalScale(ds.defaultScale)) return false
+  return true
+}

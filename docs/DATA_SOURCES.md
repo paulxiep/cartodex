@@ -1,8 +1,19 @@
 # Cartodex — Data Sources
 
-> Generated from the dataset catalog (`src/app/catalog.ts`) by `pnpm gen-docs`. Do not edit
-> by hand; edit the catalog and regenerate. Every baked snapshot is an open-licensed source,
-> normalised and re-hosted; the in-app attribution string carries the same credit.
+> Generated from the geography registry (`src/app/geographies.ts`) and the dataset catalog
+> (`src/app/catalog.ts`) by `pnpm gen-docs`. Do not edit by hand; edit the registries and
+> regenerate. Every baked snapshot is an open-licensed source, normalised and re-hosted; the
+> in-app attribution string carries the same credit.
+
+## Geographies
+
+Land, borders and the units region datasets are drawn on.
+
+| Geography | Provider | Licence |
+|---|---|---|
+| Modern countries | Natural Earth | Public domain |
+
+## Datasets
 
 67 datasets across 9 domains.
 

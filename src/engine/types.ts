@@ -73,6 +73,9 @@ export interface LayerStyle {
   stroke?: string
   strokeWidth?: number
   opacity?: number
+  /** base: draw every feature into one path, so an edge shared by two features leaves no
+   *  anti-aliasing seam (a land fill made of country shapes). The layer still culls per feature. */
+  dissolve?: boolean
   /** point/bubble: marker radius range [min, max] in px, mapped from value via sqrt. */
   radiusRange?: [number, number]
   /** point: marker glyph (circle/triangle/square/diamond). Defaults to circle. */

@@ -1,13 +1,15 @@
 // WP-0: render benchmark harness. Dev-only. bench.html is not listed in vite.config's build
 // inputs, so it is served by the dev server and excluded from the production bundle.
 //
-// It mounts one fixed heavy composition through the engine (createMap + buildLayers), then
-// measures, from the rendered SVG and performance.now():
+// It mounts each fixed composition through the engine (createMap + buildLayers), then measures,
+// from the rendered SVG and performance.now():
 //   - node count   : path + circle elements in the DOM after a paint
 //   - vertex count : coordinate pairs parsed from the drawn `d` attributes (+ one per glyph circle)
 //   - repaint ms   : ms for handle.setLayers(sameLayers), which rebuilds every layer group and
 //                    re-projects and repaints in place: a throttle-immune measure of one frame's
 //                    render work, the cost WP-1 (culling) and WP-2 (tiers) are meant to cut
+//   - breakdown    : for a composition that names layer subsets, the same repaint timing with only
+//                    each subset set (e.g. the base's land alone, its borders alone, and both)
 //
 // Each view is measured at world-fit and zoomed in, on the base tier the composer would load at
 // that zoom (tiers.ts tierFor): the globe and polar views past k=6, the flat view at its 12x clamp.
@@ -21,7 +23,7 @@
 import { createMap, getView } from '../engine'
 import type { ResolvedLayer, ViewId } from '../engine'
 import { buildLayers } from './layers'
-import type { Binding } from './layers'
+import type { Binding } from './state'
 import { DEFAULT_TIER, tierFor } from './tiers'
 import type { Tier } from './tiers'
 
@@ -29,15 +31,34 @@ const out = document.getElementById('out')!
 const mapEl = document.getElementById('map') as HTMLElement
 out.textContent = ''
 
-// The fixed heavy composition: a full-map relief surface (many band polygons), land base over it,
-// two line networks (plate boundaries + the river network, whose -fine tier loads when zoomed), and
-// the historic-quake point layer. Exercises the surface, base, field, and point primitives at once.
-const COMPOSITION: Binding[] = [
-  { channel: 'surface', dataset: 'elevation' },
-  { channel: 'base', dataset: 'land' },
-  { channel: 'lane', dataset: 'plate-boundaries' },
-  { channel: 'lane', dataset: 'rivers' },
-  { channel: 'marker', dataset: 'quakes-historic' },
+interface Composition {
+  id: string
+  bindings: Binding[]
+  /** layer subsets timed separately (by layer id), for a per-layer repaint breakdown. */
+  breakdown?: Record<string, readonly string[]>
+}
+
+const COMPOSITIONS: Composition[] = [
+  // The heavy composition: a full-map relief surface (many band polygons), the base over it (borders
+  // only, since relief covers land), two line networks (plate boundaries + the river network, whose
+  // -fine tier loads when zoomed), and the historic-quake point layer. Exercises the surface, base,
+  // field, and point primitives at once.
+  {
+    id: 'relief',
+    bindings: [
+      { channel: 'surface', dataset: 'elevation' },
+      { channel: 'base', dataset: 'land' },
+      { channel: 'lane', dataset: 'plate-boundaries' },
+      { channel: 'lane', dataset: 'rivers' },
+      { channel: 'marker', dataset: 'quakes-historic' },
+    ],
+  },
+  // The base alone, with land visible: the land fill and the borders, timed apart and together.
+  {
+    id: 'land',
+    bindings: [{ channel: 'base', dataset: 'land' }],
+    breakdown: { land: ['base-land'], borders: ['base-borders'], both: ['base-land', 'base-borders'] },
+  },
 ]
 
 // Views to measure and the zoom ratio to reach in each (the flat view clamps at 12x).
@@ -98,14 +119,40 @@ function repaintTimes(handle: { setLayers: (l: ResolvedLayer[]) => void }, layer
   return stats(t)
 }
 
+type Breakdown = Record<string, Stats>
+
 interface ViewResult {
   worldFit: Counts
   zoomed: Counts & { k: number; tier: Tier }
   repaintWorldFit: Stats
   repaintZoomed: Stats
+  /** per-subset repaint timings, for a composition that declares a breakdown. */
+  breakdown?: { worldFit: Breakdown; zoomed: Breakdown }
 }
 
-function measureView(view: ViewId, label: string, zoomTo: number, layersAt: (tier: Tier) => ResolvedLayer[]): ViewResult {
+// Repaint timings with only each declared subset of the layers set, then the full layers restored.
+function breakdownTimes(
+  handle: { setLayers: (l: ResolvedLayer[]) => void },
+  layers: ResolvedLayer[],
+  subsets: Record<string, readonly string[]>,
+): Breakdown {
+  const out: Breakdown = {}
+  for (const [name, ids] of Object.entries(subsets)) {
+    const subset = layers.filter((l) => ids.includes(l.id))
+    out[name] = repaintTimes(handle, subset, 10)
+    log(`  repaint ms, ${name} only [${subset.map((l) => l.id).join(',')}] (${fmt(out[name])})`)
+  }
+  handle.setLayers(layers)
+  return out
+}
+
+function measureView(
+  view: ViewId,
+  label: string,
+  zoomTo: number,
+  layersAt: (tier: Tier) => ResolvedLayer[],
+  subsets: Composition['breakdown'],
+): ViewResult {
   log(`\n=== ${label} (${view}) ===`)
   let k = 1
   const handle = createMap(mapEl, { view, layers: layersAt(DEFAULT_TIER), onZoom: (z) => { k = z.k } })
@@ -113,6 +160,7 @@ function measureView(view: ViewId, label: string, zoomTo: number, layersAt: (tie
   const repaintWorldFit = repaintTimes(handle, layersAt(DEFAULT_TIER), 10)
   log(`world-fit : tier=${DEFAULT_TIER} nodes=${worldFit.nodes} vertices=${worldFit.vertices}`)
   log(`  repaint ms (${fmt(repaintWorldFit)})`)
+  const breakdownWorldFit = subsets && breakdownTimes(handle, layersAt(DEFAULT_TIER), subsets)
 
   // Zoom in one wheel step at a time until the reported ratio reaches zoomTo, then load the tier the
   // composer would pick for that zoom.
@@ -123,23 +171,37 @@ function measureView(view: ViewId, label: string, zoomTo: number, layersAt: (tie
   const repaintZoomed = repaintTimes(handle, layersAt(tier), 10)
   log(`zoomed-in : k=${k.toFixed(1)} tier=${tier} nodes=${zoomed.nodes} vertices=${zoomed.vertices}`)
   log(`  repaint ms (${fmt(repaintZoomed)})`)
+  const breakdownZoomed = subsets && breakdownTimes(handle, layersAt(tier), subsets)
 
   handle.destroy()
-  return { worldFit, zoomed, repaintWorldFit, repaintZoomed }
+  return {
+    worldFit,
+    zoomed,
+    repaintWorldFit,
+    repaintZoomed,
+    ...(breakdownWorldFit && breakdownZoomed ? { breakdown: { worldFit: breakdownWorldFit, zoomed: breakdownZoomed } } : {}),
+  }
+}
+
+// Build one composition at every tier, then measure it on every view.
+async function measureComposition(c: Composition): Promise<Record<string, ViewResult>> {
+  log(`\n##### composition: ${c.id} #####`)
+  const tb = performance.now()
+  const built = await Promise.all(TIERS.map((tier) => buildLayers(c.bindings, { tier, geo: 'modern' })))
+  const byTier = new Map(TIERS.map((tier, i) => [tier, built[i]!]))
+  for (const [tier, b] of byTier) {
+    log(`built ${b.layers.length} layers at ${tier}; failed: ${b.failed.size ? [...b.failed].join(',') : 'none'}`)
+  }
+  log(`load + shape: ${(performance.now() - tb).toFixed(0)} ms`)
+  const layersAt = (tier: Tier): ResolvedLayer[] => byTier.get(tier)!.layers
+  // Everything below is synchronous, so it completes in one run even in a frozen headless tab.
+  return Object.fromEntries(VIEWS.map((v) => [v.label.toLowerCase(), measureView(v.view, v.label, v.zoomTo, layersAt, c.breakdown)]))
 }
 
 async function main(): Promise<void> {
   try {
-    const tb = performance.now()
-    const built = await Promise.all(TIERS.map((tier) => buildLayers(COMPOSITION, undefined, tier)))
-    const byTier = new Map(TIERS.map((tier, i) => [tier, built[i]!]))
-    for (const [tier, b] of byTier) {
-      log(`built ${b.layers.length} layers at ${tier}; failed: ${b.failed.size ? [...b.failed].join(',') : 'none'}`)
-    }
-    log(`load + shape: ${(performance.now() - tb).toFixed(0)} ms`)
-    const layersAt = (tier: Tier): ResolvedLayer[] => byTier.get(tier)!.layers
-    // Everything below is synchronous, so it completes in one run even in a frozen headless tab.
-    const results = Object.fromEntries(VIEWS.map((v) => [v.label.toLowerCase(), measureView(v.view, v.label, v.zoomTo, layersAt)]))
+    const results: Record<string, Record<string, ViewResult>> = {}
+    for (const c of COMPOSITIONS) results[c.id] = await measureComposition(c)
     ;(window as unknown as { __bench: unknown }).__bench = results // structured readout for a driver
     log('\ndone.')
   } catch (e) {
