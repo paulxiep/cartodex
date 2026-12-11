@@ -7,8 +7,8 @@ import assert from 'node:assert/strict'
 import { acceptsBinding } from '../../src/app/binding-policy'
 import { normalizeState, parseHash } from '../../src/app/hash'
 import { DATASETS } from '../../src/app/catalog'
-import { landedState, withBase, withGeography, withMulti, withSingle } from '../../src/app/state-edits'
-import { toHash } from '../../src/app/state'
+import { landedState, withBase, withGeography, withMulti, withOutline, withSingle } from '../../src/app/state-edits'
+import { toHash, yearGeography } from '../../src/app/state'
 import type { State } from '../../src/app/state'
 import type { YearAxis } from '../../src/app/year-axis'
 
@@ -96,4 +96,38 @@ test('the landed year resolves on the axis; without one the requested year is ke
   assert.equal(landedState(s, undefined), s)
   const same: State = { ...s, year: 1305 }
   assert.equal(landedState(same, AXIS), same)
+})
+
+test('outline edits: refused on the active geography, cleared by a switch onto it', () => {
+  const withPolities = withOutline(F, 'polities')
+  assert.equal(withPolities.outline, 'polities')
+  assert.equal(withOutline(F, 'modern'), F) // the active geography: refused
+  assert.equal(withOutline(withPolities, 'polities'), withPolities) // unchanged: same state
+  assert.equal('outline' in withOutline(withPolities, undefined), false)
+  const switched = withGeography(withPolities, 'polities') // the outline would duplicate the units
+  assert.deepEqual([switched.geo, switched.outline], ['polities', undefined])
+  const back = withOutline(switched, 'modern')
+  assert.deepEqual([back.geo, back.outline], ['polities', 'modern'])
+})
+
+test('every outline combination lands as the map its hash reopens', () => {
+  const bindingSets: State['bindings'][] = [
+    [],
+    [{ channel: 'base', dataset: 'land' }],
+    [{ channel: 'choropleth', dataset: 'gdp-per-capita' }],
+    [{ channel: 'choropleth', dataset: 'polity' }, { channel: 'marker', dataset: 'airports' }],
+    [{ channel: 'surface', dataset: 'elevation' }, { channel: 'base', dataset: 'land' }],
+  ]
+  for (const geo of ['modern', 'polities'] as const) {
+    for (const outline of [undefined, 'modern', 'polities'] as const) {
+      for (const bindings of bindingSets) {
+        let s: State = withGeography({ ...F, bindings: [] }, geo)
+        for (const b of bindings) s = b.channel === 'base' ? withBase(s, true) : b.channel === 'marker' ? withMulti(s, 'marker', b.dataset, true) : withSingle(s, b.channel, b.dataset)
+        s = withOutline(s, outline)
+        if (geo === 'modern' && s.outline === undefined && s.bindings.length === 0) continue // M8's legacy fallback
+        const landed = landedState(s, yearGeography(s) ? AXIS : undefined)
+        sameMap(landed, reopened(landed))
+      }
+    }
+  }
 })

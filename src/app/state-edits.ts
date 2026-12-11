@@ -17,9 +17,21 @@ import type { YearAxis } from './year-axis'
 const othersOf = (s: State, channel: ChannelId): Binding[] => s.bindings.filter((b) => b.channel !== channel)
 
 /** Switch geography: keeps the base toggle and every binding the new geography can bind (the rest
- *  drop), and the requested year. */
+ *  drop), and the requested year. An outline of the geography switched to is cleared (it would
+ *  duplicate the active units). */
 export function withGeography(s: State, geo: GeographyId): State {
   return geo === s.geo ? s : normalizeState({ ...s, geo })
+}
+
+/** Set (or clear, with undefined) the reference outline. An outline of the active geography is
+ *  refused: the state is returned unchanged. The requested year is kept, so an outline that resolves
+ *  at a year opens at it (or, with none, at its axis's last year). */
+export function withOutline(s: State, outline: GeographyId | undefined): State {
+  if (outline === s.outline || outline === s.geo) return s
+  const next: State = { ...s }
+  if (outline === undefined) delete next.outline
+  else next.outline = outline
+  return next
 }
 
 /** Turn the structural base on (first in insertion order, as before) or off. */

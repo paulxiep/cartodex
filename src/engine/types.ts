@@ -77,6 +77,12 @@ export interface LayerStyle {
   /** base: draw every feature into one path, so an edge shared by two features leaves no
    *  anti-aliasing seam (a land fill made of country shapes). The layer still culls per feature. */
   dissolve?: boolean
+  /** base: stroke each feature's rings as open lines (fill is ignored), so a ring cut by a globe's
+   *  horizon or the antimeridian is not closed along the cut (a reference outline). */
+  rings?: 'lines'
+  /** base: the paths never take the pointer, so a layer beneath keeps its hover (a reference outline
+   *  over a choropleth). Leave unset on a fill that should mask what lies under it (land). */
+  passThrough?: boolean
   /** point/bubble: marker radius range [min, max] in px, mapped from value via sqrt. */
   radiusRange?: [number, number]
   /** point: marker glyph (circle/triangle/square/diamond). Defaults to circle. */

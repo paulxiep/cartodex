@@ -58,10 +58,10 @@ export function parseHash(hash: string, fallback: State): State {
 
   const geoRaw = params.get('geo')
   const geo: GeographyId = geoRaw != null && isGeographyId(geoRaw) ? geoRaw : DEFAULT_GEOGRAPHY
-  // Reference outlines are not drawn until M9 step 5a, so `outline=` is not read yet: a link naming
-  // one parses as if it did not (a modern link with only an outline falls back like any binding-less
-  // legacy link, and nothing emits it). 5a replaces this line with the parse of `outline`.
-  const outline: GeographyId | undefined = undefined
+  // A reference outline: another registered geography, drawn stroke-only over the map. One equal to
+  // the active geography, or unknown, is dropped.
+  const outlineRaw = params.get('outline')
+  const outline = outlineRaw != null && isGeographyId(outlineRaw) && outlineRaw !== geo ? outlineRaw : undefined
   const year = yearActive({ geo, outline }) ? parseYear(params.get('year')) : undefined
 
   const monthRaw = Number(params.get('month'))

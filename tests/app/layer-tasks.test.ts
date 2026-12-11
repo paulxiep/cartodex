@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { FeatureCollection } from 'geojson'
-import { baseTasks, settleTasks, sharedUnits } from '../../src/app/layer-tasks'
+import { OUTLINE_STYLE, baseTasks, outlineTask, settleTasks, sharedUnits } from '../../src/app/layer-tasks'
 import type { GeometrySource, Task } from '../../src/app/layer-tasks'
 
 // One feature: geometry sources the base draws are non-empty (an empty unit set draws no borders).
@@ -120,14 +120,60 @@ test('blocked units (the year axis failed): nothing is requested, dependants fai
   await assert.rejects(units(), /year axis/)
 })
 
-test('unitsDrawn: true only when a task drawing the units drew', async (t) => {
+test('drawn: the geographies whose units a task drew', async (t) => {
   t.mock.method(console, 'warn', () => {})
-  const drawn = await settleTasks(baseTasks({ bordersOnly: false, order: 0, land: ok(LAND), units: ok(UNITS) }))
-  assert.equal(drawn.unitsDrawn, true)
-  const gap = await settleTasks(baseTasks({ bordersOnly: false, order: 0, land: ok(LAND), units: { credit: UNITS, load: () => Promise.resolve(empty()) } }))
-  assert.equal(gap.unitsDrawn, false)
-  const failed = await settleTasks(baseTasks({ bordersOnly: false, order: 0, land: ok(LAND), units: failing(UNITS) }))
-  assert.equal(failed.unitsDrawn, false)
-  const choropleth = await settleTasks([{ ...drawing('region', 0, [UNITS]), units: true }])
-  assert.equal(choropleth.unitsDrawn, true)
+  const units = (load: () => Promise<FeatureCollection>): GeometrySource => ({ credit: UNITS, load, geo: 'polities' })
+  const drawnBy = async (u: GeometrySource): Promise<string[]> =>
+    [...(await settleTasks(baseTasks({ bordersOnly: false, order: 0, land: ok(LAND), units: u }))).drawn]
+  assert.deepEqual(await drawnBy(units(() => Promise.resolve(fc()))), ['polities'])
+  assert.deepEqual(await drawnBy(units(() => Promise.resolve(empty()))), [])
+  assert.deepEqual(await drawnBy(units(() => Promise.reject(new Error('down')))), [])
+  const choropleth = await settleTasks([{ ...drawing('region', 0, [UNITS]), draws: 'modern' }])
+  assert.deepEqual([...choropleth.drawn], ['modern'])
+})
+
+const OUTLINE = 'credit: outline geography'
+
+test('outline: stroke-only casing and core, keyed outline, credited only when it drew', async (t) => {
+  t.mock.method(console, 'warn', () => {})
+  const ok1 = await settleTasks([
+    ...baseTasks({ bordersOnly: false, order: 0, land: ok(LAND), units: { ...ok(UNITS), geo: 'modern' } }),
+    outlineTask({ order: 1, units: { credit: OUTLINE, load: () => Promise.resolve(fc()), geo: 'polities' } }),
+  ])
+  assert.deepEqual(ok1.layers.map((l) => l.id), ['base-land', 'base-borders', 'outline-casing', 'outline'])
+  for (const l of ok1.layers.slice(2)) {
+    assert.equal(l.primitive, 'base')
+    assert.equal(l.style.fill, 'none')
+  }
+  assert.deepEqual(ok1.layers[3]!.style, OUTLINE_STYLE.core)
+  assert.notEqual(OUTLINE_STYLE.core.stroke, ok1.layers[1]!.style.stroke) // distinct from the base borders
+  // Outlines stroke rings as lines and pass the pointer through; land and borders keep hit testing
+  // (the land fill masks a surface's hover beneath it).
+  for (const l of ok1.layers.slice(2)) {
+    assert.equal(l.style.rings, 'lines')
+    assert.equal(l.style.passThrough, true)
+  }
+  for (const l of ok1.layers.slice(0, 2)) assert.equal(l.style.passThrough, undefined)
+  assert.deepEqual(ok1.credits, [LAND, UNITS, OUTLINE])
+  assert.deepEqual([...ok1.drawn].sort(), ['modern', 'polities'])
+
+  // A failed outline flags only itself; land and borders still draw and are credited.
+  const failed = await settleTasks([
+    ...baseTasks({ bordersOnly: false, order: 0, land: ok(LAND), units: { ...ok(UNITS), geo: 'modern' } }),
+    outlineTask({ order: 1, units: { credit: OUTLINE, load: () => Promise.reject(new Error('chunk 503')), geo: 'polities' } }),
+  ])
+  assert.deepEqual([...failed.failed], ['outline'])
+  assert.deepEqual(failed.layers.map((l) => l.id), ['base-land', 'base-borders'])
+  assert.deepEqual(failed.credits, [LAND, UNITS])
+  assert.deepEqual([...failed.drawn], ['modern'])
+
+  // No units at the year: nothing drawn, nothing credited, nothing failed.
+  const gap = await settleTasks([outlineTask({ order: 0, units: { credit: OUTLINE, load: () => Promise.resolve(empty()), geo: 'polities' } })])
+  assert.deepEqual([gap.layers, gap.credits, [...gap.failed], [...gap.drawn]], [[], [], [], []])
+})
+
+test('outline with the base off: the outline still draws on its own', async () => {
+  const r = await settleTasks([outlineTask({ order: 0, units: { credit: OUTLINE, load: () => Promise.resolve(fc()), geo: 'modern' } })])
+  assert.deepEqual(r.layers.map((l) => l.id), ['outline-casing', 'outline'])
+  assert.deepEqual(r.credits, [OUTLINE])
 })

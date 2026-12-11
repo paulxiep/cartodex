@@ -150,6 +150,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(-
   font-size: 13px;
 }
 .geo-select option, .channel-slot select option { color: var(--ink); background: var(--panel); }
+/* The reference-outline picker sits under the geography it is drawn over. */
+.outline-slot { margin-top: 10px; }
 
 .channel-multi { display: flex; flex-direction: column; gap: 2px; max-height: 300px; overflow-y: auto; }
 .channel-row {

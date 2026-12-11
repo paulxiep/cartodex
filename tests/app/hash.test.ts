@@ -216,16 +216,32 @@ test('a base-only polity link parses to the base on polities', () => {
   assert.equal(toHash(s), '#view=orthographic&base=land&geo=polities&year=-500')
 })
 
-test('outline= is not read before reference outlines draw (step 5a): no empty map, no year axis', () => {
-  for (const hash of ['#outline=polities', '#view=equal-earth&outline=polities', '#view=equal-earth&outline=polities&year=1500']) {
-    const s = parse(hash)
-    assert.equal(s, F, hash) // a binding-less legacy link, so the default map
-    assert.equal(yearGeography(s), undefined, hash) // so no manifest is requested
-  }
-  const s = normalizeState(parse('#view=equal-earth&base=land&outline=polities&year=1500'))
+test('a historical outline on a modern map is a context of its own: no fallback, a year axis, emitted after geo', () => {
+  const s = normalizeState(parse('#outline=polities'))
+  assert.notEqual(s, F)
+  assert.deepEqual([s.geo, s.outline, s.bindings], ['modern', 'polities', []])
+  assert.equal(yearGeography(s), 'polities')
+  assert.equal(toHash(s), '#view=equirectangular&outline=polities') // no year until the axis resolves
+  assert.equal(toHash({ ...s, year: 2024 }), '#view=equirectangular&outline=polities&year=2024')
+
+  const gdp = '#view=equal-earth&base=land&choropleth=gdp-per-capita&outline=polities&year=1500'
+  const g = normalizeState(parse(gdp))
+  assert.deepEqual([g.geo, g.outline, g.year], ['modern', 'polities', 1500])
+  assert.equal(toHash(g), gdp)
+})
+
+test('a modern outline on a historical map: geo, then outline, then year', () => {
+  const hash = '#view=equal-earth&base=land&choropleth=polity&geo=polities&outline=modern&year=1305'
+  const s = normalizeState(parse(hash))
+  assert.deepEqual([s.geo, s.outline, s.year], ['polities', 'modern', 1305])
+  assert.equal(yearGeography(s), 'polities')
+  assert.equal(toHash(s), hash)
+})
+
+test('an outline that is unknown or equals the active geography is dropped', () => {
+  assert.equal(parse('#outline=modern'), F) // modern on modern: nothing left, so the legacy fallback
+  assert.equal(parse('#view=equal-earth&outline=atlantis'), F)
+  const s = normalizeState(parse('#view=equal-earth&geo=polities&outline=polities&year=5'))
   assert.equal(s.outline, undefined)
-  assert.equal(toHash(s), '#view=equal-earth&base=land')
-  const hist = normalizeState(parse('#view=equal-earth&geo=polities&outline=modern&year=1305'))
-  assert.equal(hist.outline, undefined)
-  assert.equal(toHash(hist), '#view=equal-earth&geo=polities&year=1305')
+  assert.equal(toHash(s), '#view=equal-earth&geo=polities&year=5')
 })

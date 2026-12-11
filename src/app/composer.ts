@@ -34,7 +34,7 @@ import type { Dataset } from './catalog'
 import { SOURCES_PAGE } from './ledger'
 import { noteHtml } from './notes'
 import { PRESETS } from './presets'
-import { landedState, withBase, withGeography, withMulti, withSingle } from './state-edits'
+import { landedState, withBase, withGeography, withMulti, withOutline, withSingle } from './state-edits'
 import { toHash, defaultMonth, yearGeography } from './state'
 import type { Binding, State } from './state'
 import { VERSION } from './version'
@@ -166,6 +166,14 @@ export async function mountComposer(root: HTMLElement): Promise<void> {
           ${GEOGRAPHY_LIST.map((g) => `<option value="${g.id}">${esc(g.label)}</option>`).join('')}
         </select>
         <div id="geo-note" hidden></div>
+        <div class="channel-slot outline-slot" id="outline-slot">
+          <label class="channel-head" for="outline">Outline</label>
+          <select id="outline" class="geo-select">
+            <option value="">— none —</option>
+            ${GEOGRAPHY_LIST.map((g) => `<option value="${g.id}">${esc(g.label)}</option>`).join('')}
+          </select>
+          <div id="outline-note" hidden></div>
+        </div>
       </section>
       <section><h2>View</h2><div class="views" id="views"></div></section>
       <section><h2>Channels</h2><div class="channels" id="channels">
@@ -207,6 +215,9 @@ export async function mountComposer(root: HTMLElement): Promise<void> {
   const monthSel = monthEl.querySelector<HTMLSelectElement>('select[data-role="month"]')!
   const geoSel = root.querySelector<HTMLSelectElement>('#geo')!
   const geoNoteEl = root.querySelector<HTMLDivElement>('#geo-note')!
+  const outlineSlot = root.querySelector<HTMLDivElement>('#outline-slot')!
+  const outlineSel = root.querySelector<HTMLSelectElement>('#outline')!
+  const outlineNoteEl = root.querySelector<HTMLDivElement>('#outline-note')!
   const yearEl = root.querySelector<HTMLDivElement>('#year-control')!
   const yearSlider = yearEl.querySelector<HTMLInputElement>('input[data-role="year-slider"]')!
   const yearInput = yearEl.querySelector<HTMLInputElement>('input[data-role="year"]')!
@@ -229,9 +240,9 @@ export async function mountComposer(root: HTMLElement): Promise<void> {
   // Attributions of the sources the last render drew (from the build, so a failed source is not
   // credited and a half-drawn base credits only the half that drew).
   let credits: string[] = []
-  // Whether the last render drew the active geography's units (its borders or a unit channel): the
-  // geography's reading note shows only then, so it never describes units that are not on the map.
-  let unitsDrawn = false
+  // The geographies whose units the last render drew (the active one's borders or unit channels, the
+  // outline): each one's reading note shows only then, so it never describes units not on the map.
+  let drawn: ReadonlySet<GeographyId> = new Set()
   // The year axis the last render resolved its year on (undefined: no temporal geography, or its
   // manifest failed). The year control reads only this, so it always matches the drawn map.
   let axis: YearAxis | undefined
@@ -270,6 +281,10 @@ export async function mountComposer(root: HTMLElement): Promise<void> {
   // Geography: switching keeps the base toggle and every binding the new geography can bind.
   geoSel.addEventListener('change', () => {
     if (isGeographyId(geoSel.value)) setGeography(geoSel.value)
+  })
+  // Reference outline: another geography's units, stroke-only over the map ('' is none).
+  outlineSel.addEventListener('change', () => {
+    setOutline(isGeographyId(outlineSel.value) ? outlineSel.value : undefined)
   })
 
   // Year control (temporal geography): the slider walks the manifest's change points, the buttons
@@ -330,6 +345,7 @@ export async function mountComposer(root: HTMLElement): Promise<void> {
   }
 
   const setGeography = (geo: GeographyId): void => edit(withGeography(state, geo))
+  const setOutline = (outline: GeographyId | undefined): void => edit(withOutline(state, outline))
   const setBase = (on: boolean): void => edit(withBase(state, on))
   const setSingle = (channel: Channel['id'], dataset: string | null): void => edit(withSingle(state, channel, dataset))
   // Multi-select with taxonomy consistency: for a channel with a hierarchy (lanes), toggling a
@@ -351,7 +367,7 @@ export async function mountComposer(root: HTMLElement): Promise<void> {
     if (pendingView) return
     const next = tierFor(z.k, baseTier, !!getView(z.view).rotatable)
     if (next === baseTier) return
-    const affected = tierChangeAffects(renderable(), baseTier, next, state.geo)
+    const affected = tierChangeAffects(renderable(), baseTier, next, state)
     baseTier = next
     if (affected) requestApply(false)
   }
@@ -415,13 +431,14 @@ export async function mountComposer(root: HTMLElement): Promise<void> {
       geo: resolved.geo,
       month: resolved.month,
       year: resolved.year,
-      ...(axisError && axisGeo === resolved.geo ? { unitsError: axisError } : {}),
+      ...(resolved.outline !== undefined ? { outline: resolved.outline } : {}),
+      ...(axisError && axisGeo ? { axisFailure: { geo: axisGeo, error: axisError } } : {}),
     })
     if (token !== applyToken) return // a newer request superseded this one
     const { layers, failed, legends, credits: drew } = built
     state = resolved
     axis = nextAxis
-    unitsDrawn = built.unitsDrawn
+    drawn = built.drawn
     loadingEl.hidden = true
     unavailable.clear()
     for (const k of failed) unavailable.add(k)
@@ -451,6 +468,14 @@ export async function mountComposer(root: HTMLElement): Promise<void> {
   function refreshInputs(): void {
     const view = getView(state.view)
     geoSel.value = state.geo
+    // The outline offers every geography but the requested one.
+    outlineSel.querySelectorAll<HTMLOptionElement>('option').forEach((opt) => {
+      const own = opt.value === state.geo
+      opt.disabled = own
+      opt.hidden = own
+    })
+    outlineSel.value = state.outline ?? ''
+    outlineSlot.classList.toggle('unavailable', state.outline !== undefined && unavailable.has('outline'))
     viewsEl.querySelectorAll<HTMLButtonElement>('.view-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset['view'] === state.view)
     })
@@ -512,9 +537,11 @@ export async function mountComposer(root: HTMLElement): Promise<void> {
     }
 
     renderCredits(attrEl, credits)
-    // How to read the drawn units: the geography's note, while its units are on the map.
+    // How to read the drawn units: each geography's note, while its units are on the map.
     const geo = GEOGRAPHIES[state.geo]
-    renderNote(geoNoteEl, unitsDrawn ? geo.note : undefined, geo.noteDetail)
+    renderNote(geoNoteEl, drawn.has(state.geo) ? geo.note : undefined, geo.noteDetail)
+    const outline = state.outline !== undefined ? GEOGRAPHIES[state.outline] : undefined
+    renderNote(outlineNoteEl, outline && drawn.has(outline.id) ? outline.note : undefined, outline?.noteDetail)
   }
 
   window.addEventListener('hashchange', () => {

@@ -5,6 +5,7 @@
 
 import type { FeatureCollection } from 'geojson'
 import type { ResolvedLayer } from '../engine/types'
+import type { GeographyId } from './geographies'
 
 export interface Task {
   /** binding keys this task covers (all flagged if it fails). */
@@ -13,9 +14,9 @@ export interface Task {
   credits: string[]
   /** index of the task's first binding in the build's input; orders credits only. */
   order: number
-  /** set when the task draws the active geography's units (borders, a unit channel), so a build can
-   *  say whether those units actually drew. */
-  units?: boolean
+  /** the geography whose units the task draws (the active one's borders or unit channels, or the
+   *  reference outline's), so a build can say whose units actually drew. */
+  draws?: GeographyId
   /** the task's layers in draw order; empty = nothing to draw. */
   run: () => Promise<ResolvedLayer[]>
 }
@@ -27,8 +28,8 @@ export interface Settled {
   failed: Set<string>
   /** credits of the tasks that drew, by `order` then task order, deduplicated. */
   credits: string[]
-  /** whether a task drawing the active geography's units drew (its reading note then applies). */
-  unitsDrawn: boolean
+  /** the geographies whose units a task drew (each one's reading note then applies). */
+  drawn: ReadonlySet<GeographyId>
 }
 
 /** Run every task independently and collect what drew. */
@@ -50,7 +51,7 @@ export async function settleTasks(tasks: Task[]): Promise<Settled> {
   })
   // Array.prototype.sort is stable, so equal orders keep task order.
   const credits = [...new Set(drew.sort((a, b) => a.order - b.order).flatMap((t) => t.credits))]
-  return { layers, failed, credits, unitsDrawn: drew.some((t) => t.units === true) }
+  return { layers, failed, credits, drawn: new Set(drew.flatMap((t) => (t.draws ? [t.draws] : []))) }
 }
 
 /**
@@ -64,10 +65,11 @@ export function sharedUnits(load: () => Promise<FeatureCollection>, blocked?: Er
   return () => (pending ??= blocked ? Promise.reject(blocked) : load())
 }
 
-/** A geometry the base draws, with the credit it earns. */
+/** A geometry the base draws, with the credit it earns (and, for units, whose units they are). */
 export interface GeometrySource {
   credit: string
   load: () => Promise<FeatureCollection>
+  geo?: GeographyId
 }
 
 /**
@@ -82,7 +84,7 @@ export function baseTasks(o: { bordersOnly: boolean; order: number; land: Geomet
     keys: ['base'],
     credits: [o.units.credit],
     order: o.order,
-    units: true,
+    ...(o.units.geo ? { draws: o.units.geo } : {}),
     // No units (a real gap in a historical record) draws nothing, so the units are not credited.
     run: async () => {
       const features = await o.units.load()
@@ -111,4 +113,38 @@ export function baseTasks(o: { bordersOnly: boolean; order: number; land: Geomet
     ],
   }
   return [land, borders]
+}
+
+/** The reference outline's look: a warm light core over a dark casing, both stroke-only. The
+ *  casing lets the core read over any fill (polity pastels, a choropleth's light end, bright relief
+ *  or Köppen colours) as well as over bare land and water; the warm hue and the wider weight set it
+ *  apart from the base borders' cool grey hairline. */
+export const OUTLINE_STYLE = {
+  // Rings as lines (no false edge along a globe's rim); pointer passes through to the layers beneath.
+  casing: { fill: 'none', stroke: 'rgba(8,10,14,0.7)', strokeWidth: 2, rings: 'lines', passThrough: true },
+  core: { fill: 'none', stroke: 'rgba(255,205,140,0.95)', strokeWidth: 0.8, rings: 'lines', passThrough: true },
+} as const
+
+/**
+ * The reference outline: another geography's units, stroke-only, as one task keyed `outline` (so a
+ * failed outline flags only itself) that credits the outline's geography only when it drew. Two
+ * layers on the base primitive, casing then core, stroking the rings as lines (a ring cut at a
+ * globe's horizon is not closed along the rim) and passing the pointer through to the layers beneath
+ * (a region's tooltip). No units at the year draws nothing.
+ */
+export function outlineTask(o: { order: number; units: GeometrySource & { geo: GeographyId } }): Task {
+  return {
+    keys: ['outline'],
+    credits: [o.units.credit],
+    order: o.order,
+    draws: o.units.geo,
+    run: async () => {
+      const features = await o.units.load()
+      if (!features.features.length) return []
+      return [
+        { id: 'outline-casing', primitive: 'base', features, style: { ...OUTLINE_STYLE.casing } },
+        { id: 'outline', primitive: 'base', features, style: { ...OUTLINE_STYLE.core } },
+      ]
+    },
+  }
 }
