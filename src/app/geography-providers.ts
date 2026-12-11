@@ -1,15 +1,18 @@
 // Geography providers: the runtime boundary between the pure geography registry (geographies.ts)
 // and the loaders that fetch its geometry. Each registry row names a land source and a unit loader
-// by key; the two tables below map those keys to functions, so a new provider is a row here plus a
-// row there, and the layer resolver only ever asks `unitsAt` / `landAt`.
+// by key; the tables below map those keys to functions, so a new provider is a row here plus a
+// row there, and the layer resolver only ever asks `unitsAt` / `landAt` (and the composer, for a
+// temporal geography, `yearAxisOf`).
 
 import type { FeatureCollection } from 'geojson'
 import { loadCountries } from '../engine'
 import { GEOGRAPHIES } from './geographies'
 import type { Basis, GeographyId, LandSourceId, UnitLoaderId } from './geographies'
-import { baseGeometryUrl } from './data-loaders'
+import { baseGeometryUrl, DATA_BASE } from './data-loaders'
+import { createPolitiesSource } from './polities-source'
 import { coarserTier } from './tiers'
 import type { Tier } from './tiers'
+import type { YearAxis } from './year-axis'
 
 /** What a unit loader is asked for: the base tier, the year (temporal geographies only) and the
  *  border basis (already defaulted from the geography's row). */
@@ -42,9 +45,22 @@ async function withTierFallback<T>(load: (tier: Tier) => Promise<T>, tier: Tier,
   }
 }
 
+// Cliopatria polities: one manifest and a bounded cache of decoded interval chunks for the session
+// (polities-source.ts), fetched with the browser's fetch from the same data host as every snapshot.
+const polities = createPolitiesSource({ baseUrl: DATA_BASE, fetch: (url, init) => fetch(url, init) })
+
 export const UNIT_LOADERS: Record<UnitLoaderId, (q: UnitQuery) => Promise<FeatureCollection>> = {
   // Natural Earth countries, keyed by ISO numeric; one fixed `control` basis and no year.
   'natural-earth-countries': ({ tier }) => withTierFallback((t) => loadCountries(baseGeometryUrl(t)), tier, 'countries'),
+  // Polities at a year, keyed by unit name; one detail tier, so the base tier is not read.
+  'cliopatria-polities': ({ year, basis }) => polities.unitsAt(year, basis),
+}
+
+// The year axis of each loader whose units resolve at a year (null: no year axis). Keyed by the
+// loader, so the row that declares `temporal: 'year'` and the loader that reads the year agree.
+const YEAR_AXES: Record<UnitLoaderId, (() => Promise<YearAxis>) | null> = {
+  'natural-earth-countries': null,
+  'cliopatria-polities': () => polities.index(),
 }
 
 export const LAND_LOADERS: Record<LandSourceId, (tier: Tier) => Promise<FeatureCollection>> = {
@@ -59,6 +75,13 @@ export const LAND_LOADERS: Record<LandSourceId, (tier: Tier) => Promise<FeatureC
 export function unitsAt(geo: GeographyId, q: { tier: Tier; year?: number; basis?: Basis }): Promise<FeatureCollection> {
   const row = GEOGRAPHIES[geo]
   return UNIT_LOADERS[row.loader]({ tier: q.tier, year: q.year, basis: q.basis ?? row.defaultBasis })
+}
+
+/** A temporal geography's year axis (its manifest's range and change points). Rejects when the
+ *  manifest cannot be loaded, or when the geography has no year axis. */
+export function yearAxisOf(geo: GeographyId): Promise<YearAxis> {
+  const load = YEAR_AXES[GEOGRAPHIES[geo].loader]
+  return load ? load() : Promise.reject(new Error(`geography ${geo} has no year axis`))
 }
 
 /** The land under a geography's units at a tier. */

@@ -5,8 +5,10 @@
 //   - A region dataset joins to one geography's unit ids, so it binds only on that geography.
 //   - Nominal values are class codes, not magnitudes: only a colour channel can encode them.
 
+import { CHANNELS } from '../engine/channels'
 import { isNominalScale } from '../engine/model'
-import type { Channel } from '../engine/model'
+import type { Channel, ChannelId } from '../engine/model'
+import { DATASETS } from './catalog'
 import type { Dataset } from './catalog'
 import type { GeographyId } from './geographies'
 
@@ -18,4 +20,15 @@ export function bindable(channel: Channel, ds: Dataset, geo: GeographyId): boole
   if (ds.kind === 'region' && (ds.units ?? LEGACY_UNITS) !== geo) return false
   if (channel.encodes !== 'color' && ds.defaultScale !== undefined && isNominalScale(ds.defaultScale)) return false
   return true
+}
+
+/** Whether a selection may be accepted into the REQUESTED map on `geo`: the dataset exists and
+ *  `bindable` holds there. The composer asks this of every selection before adding it (and greys
+ *  out the options it rejects), using the geography just requested, not the one last drawn, so a map
+ *  never lands with a binding its own hash would drop. The structural base binds no dataset and is
+ *  always accepted. */
+export function acceptsBinding(channel: ChannelId, datasetId: string, geo: GeographyId): boolean {
+  if (CHANNELS[channel].capacity === 'structural') return true
+  const ds = DATASETS[datasetId]
+  return ds !== undefined && bindable(CHANNELS[channel], ds, geo)
 }

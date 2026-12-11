@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { bindable } from '../../src/app/binding-policy'
+import { DATASETS } from '../../src/app/catalog'
 import type { Dataset } from '../../src/app/catalog'
 import type { GeographyId } from '../../src/app/geographies'
 import { CHANNELS } from '../../src/engine/channels'
@@ -14,8 +15,8 @@ const base = {
   attribution: 'a',
 } as const
 
-// A geography that is not registered yet, standing in for another geography's unit namespace.
-const OTHER = 'polities' as unknown as GeographyId
+// Another geography's unit namespace.
+const OTHER: GeographyId = 'polities'
 
 const ordered: Dataset = { ...base, id: 'ordered', kind: 'region', defaultScale: 'log' }
 const plain: Dataset = { ...base, id: 'plain', kind: 'region' }
@@ -66,4 +67,16 @@ test('an ordered region dataset binds every region channel', () => {
 
 test('the structural base channel binds no dataset', () => {
   for (const ds of [ordered, plain, nominal, point, surface]) assert.equal(bindable(CHANNELS.base, ds, 'modern'), false, ds.id)
+})
+
+test('the real polity row: choropleth on polities only, never a size channel', () => {
+  const polity = DATASETS['polity']!
+  const gdp = DATASETS['gdp-per-capita']!
+  assert.equal(bindable(CHANNELS.choropleth, polity, 'polities'), true)
+  assert.equal(bindable(CHANNELS.area, polity, 'polities'), false)
+  assert.equal(bindable(CHANNELS.bubble, polity, 'polities'), false)
+  for (const ch of REGION_CHANNELS) {
+    assert.equal(bindable(ch, polity, 'modern'), false, `${ch.id}: polity on modern`)
+    assert.equal(bindable(ch, gdp, 'polities'), false, `${ch.id}: ISO data on polities`)
+  }
 })

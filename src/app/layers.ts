@@ -9,7 +9,9 @@
 //     the sources that drew.
 // Geometry comes from the active geography through geography-providers.ts (land, and the units the
 // base borders and the region channels draw); the context object carries the geography, tier and
-// time axes so both callers (composer, bench) pass one value.
+// time axes so both callers (composer, bench) pass one value. The units are resolved ONCE per build
+// and shared by the borders, choropleth, cartogram and bubbles (and by unit-field values), so a
+// temporal geography resolves its year once and every layer draws the same features.
 // Draw order is fixed by channel: base, region, arcs, bubbles, markers (markers on top).
 
 import type { FeatureCollection } from 'geojson'
@@ -21,14 +23,14 @@ import type { Dataset } from './catalog'
 import { markerStyleFor, PLATE_STYLE, SEA_BLUE, CABLE_AMBER, WINDS_COLOR, CURRENTS_COLOR } from './layer-styles'
 import { topmostSelected } from './taxonomy'
 import type { Taxonomy } from './taxonomy'
-import { loadRegionValues, loadPointsMerged, loadPairData, loadLinesData, loadLinesMerged, loadSurfaceData } from './data-loaders'
+import { regionValues, loadPointsMerged, loadPairData, loadLinesData, loadLinesMerged, loadSurfaceData } from './data-loaders'
 import { isFine } from './tiers'
 import type { Tier } from './tiers'
 import { GEOGRAPHIES, LAND_SOURCES } from './geographies'
 import type { GeographyId } from './geographies'
 import type { Binding } from './state'
 import { landAt, unitsAt } from './geography-providers'
-import { baseTasks, settleTasks } from './layer-tasks'
+import { baseTasks, settleTasks, sharedUnits } from './layer-tasks'
 import type { Task } from './layer-tasks'
 
 /** A colour-channel legend source: the dataset label plus the resolved layer's values + scale,
@@ -46,6 +48,9 @@ export interface LayerContext {
   geo: GeographyId
   month?: number
   year?: number
+  /** set when the active geography's units cannot resolve this build (its year axis failed): the
+   *  unit-dependent tasks reject with it without requesting anything. */
+  unitsError?: Error
 }
 
 // Flight-route density knob: keep only routes flown by at least this many airlines.
@@ -59,22 +64,29 @@ export function bindingKey(b: Binding): string {
 // Channels drawn on the active geography's units (choropleth, cartogram, bubbles).
 const UNIT_CHANNELS: ReadonlySet<ChannelId> = new Set<ChannelId>(['choropleth', 'area', 'bubble'])
 
+/** Whether a land-covering surface (relief, Köppen) is bound: the base then draws its borders only,
+ *  so the surface shows through. An ocean-only surface (SST) leaves the land fill. */
+function landCovered(bindings: Binding[]): boolean {
+  const surface = bindings.find((b) => b.channel === 'surface')
+  return surface != null && !!DATASETS[surface.dataset]?.coversLand
+}
+
 /** Whether moving from one base tier to another changes any of these bindings' layers: the base's
- *  land and borders change with every tier, the unit channels when the geography's units are
- *  tiered, and a dataset's `-fine` snapshot only when the move crosses the default tier. */
+ *  land when it is drawn and its source is tiered, the base borders and unit channels when the
+ *  geography's units are tiered, and a dataset's `-fine` snapshot only when the move crosses the
+ *  default tier. So historical polities (one detail tier) stay put while their land re-tiers. */
 export function tierChangeAffects(bindings: Binding[], from: Tier, to: Tier, geo: GeographyId): boolean {
   const fineChanged = isFine(from) !== isFine(to)
-  const unitsTiered = GEOGRAPHIES[geo].tiered
+  const row = GEOGRAPHIES[geo]
+  const landTiered = LAND_SOURCES[row.land].tiered && !landCovered(bindings)
   return bindings.some(
     (b) =>
-      b.channel === 'base' ||
-      (unitsTiered && UNIT_CHANNELS.has(b.channel)) ||
+      (b.channel === 'base' && (landTiered || row.tiered)) ||
+      (row.tiered && UNIT_CHANNELS.has(b.channel)) ||
       (fineChanged && !!DATASETS[b.dataset]?.hasFineTier),
   )
 }
 
-// The active geography's units at the context's tier and year (its default basis).
-const unitsFor = (ctx: LayerContext): Promise<FeatureCollection> => unitsAt(ctx.geo, { tier: ctx.tier, year: ctx.year })
 
 // Surface: a baked scalar field (elevation/bathymetry relief, heatmap) drawn as value-filled
 // contour bands. Single-occupancy background - drawn backmost so overlays (quakes, currents)
@@ -95,9 +107,11 @@ async function resolveSurface(b: Binding, month: number | undefined, fine: boole
 
 // Merge the (single) choropleth binding (colour) and the (single) area binding (cartogram)
 // on region geometry into one region layer, so both encode the same path set.
-async function resolveRegion(choro: Binding | undefined, area: Binding | undefined, ctx: LayerContext): Promise<ResolvedLayer | null> {
+// No units at the year (a real gap in a historical record) draws nothing, and so earns no credit.
+async function resolveRegion(choro: Binding | undefined, area: Binding | undefined, units: () => Promise<FeatureCollection>): Promise<ResolvedLayer | null> {
   if (!choro && !area) return null
-  const features = await unitsFor(ctx)
+  const features = await units()
+  if (!features.features.length) return null
   const layer: {
     values?: ResolvedLayer['values']
     scale?: ScaleSpec
@@ -106,14 +120,14 @@ async function resolveRegion(choro: Binding | undefined, area: Binding | undefin
   } = {}
   if (choro) {
     const ds = DATASETS[choro.dataset]!
-    const rv = await loadRegionValues(ds)
+    const rv = await regionValues(ds, units)
     layer.values = rv.values
     layer.valueDomain = rv.domain
     layer.scale = scaleSpecFor(ds, getChannel('choropleth').defaultScaleType, choro.scale)
   }
   if (area) {
     const ds = DATASETS[area.dataset]!
-    const rv = await loadRegionValues(ds)
+    const rv = await regionValues(ds, units)
     layer.area = { values: rv.values, domain: rv.domain }
   }
   return {
@@ -125,9 +139,10 @@ async function resolveRegion(choro: Binding | undefined, area: Binding | undefin
   }
 }
 
-async function resolveBubble(b: Binding, ctx: LayerContext): Promise<ResolvedLayer> {
+async function resolveBubble(b: Binding, units: () => Promise<FeatureCollection>): Promise<ResolvedLayer | null> {
   const ds = DATASETS[b.dataset]!
-  const [features, rv] = await Promise.all([unitsFor(ctx), loadRegionValues(ds)])
+  const [features, rv] = await Promise.all([units(), regionValues(ds, units)])
+  if (!features.features.length) return null
   return {
     id: `bubble-${ds.id}`,
     primitive: 'region-symbol',
@@ -260,9 +275,11 @@ const one = (pending: Promise<ResolvedLayer | null>): Promise<ResolvedLayer[]> =
 export async function buildLayers(
   bindings: Binding[],
   ctx: LayerContext,
-): Promise<{ layers: ResolvedLayer[]; failed: Set<string>; legends: LegendEntry[]; credits: string[] }> {
+): Promise<{ layers: ResolvedLayer[]; failed: Set<string>; legends: LegendEntry[]; credits: string[]; unitsDrawn: boolean }> {
   const { tier, month } = ctx
   const geoCredit = GEOGRAPHIES[ctx.geo].attribution
+  // The active geography's units at the context's tier and year (its default basis), resolved once.
+  const units = sharedUnits(() => unitsAt(ctx.geo, { tier, year: ctx.year }), ctx.unitsError)
   const orderOf = (bs: Binding[]): number => Math.min(...bs.map((b) => bindings.indexOf(b)))
   // A task's credits: the geography's for bindings drawn on its units, then each dataset's, in
   // binding order. `datasets` narrows a merged group to the datasets that actually drive it.
@@ -274,6 +291,7 @@ export async function buildLayers(
     keys: bs.map(bindingKey),
     credits: creditsOf(bs, datasets),
     order: orderOf(bs),
+    ...(bs.some((b) => UNIT_CHANNELS.has(b.channel)) ? { units: true } : {}),
     run: () => one(run()),
   })
   const choro = bindings.find((b) => b.channel === 'choropleth')
@@ -296,10 +314,10 @@ export async function buildLayers(
     // Land is credited by its source, borders by the geography whose units they outline.
     tasks.push(
       ...baseTasks({
-        bordersOnly: surface != null && !!DATASETS[surface.dataset]?.coversLand,
+        bordersOnly: landCovered(bindings),
         order: orderOf([base]),
         land: { credit: LAND_SOURCES[GEOGRAPHIES[ctx.geo].land].attribution, load: () => landAt(ctx.geo, tier) },
-        units: { credit: geoCredit, load: () => unitsFor(ctx) },
+        units: { credit: geoCredit, load: units },
       }),
     )
   }
@@ -317,11 +335,11 @@ export async function buildLayers(
   }
   if (choro || area) {
     const region = [choro, area].filter((b): b is Binding => b != null).sort((a, b) => bindings.indexOf(a) - bindings.indexOf(b))
-    tasks.push(task(region, () => resolveRegion(choro, area, ctx)))
+    tasks.push(task(region, () => resolveRegion(choro, area, units)))
   }
   for (const b of bindings.filter((b) => b.channel === 'field')) tasks.push(task([b], () => resolveField(b, month, fine)))
   for (const b of bindings.filter((b) => b.channel === 'arc')) tasks.push(task([b], () => resolveArc(b)))
-  for (const b of bindings.filter((b) => b.channel === 'bubble')) tasks.push(task([b], () => resolveBubble(b, ctx)))
+  for (const b of bindings.filter((b) => b.channel === 'bubble')) tasks.push(task([b], () => resolveBubble(b, units)))
   // Marker bindings that share a snapshot (seaports by type) merge into one layer; different
   // snapshots (airports vs seaports) stay separate.
   const markerGroups = new Map<string, Binding[]>()
@@ -335,7 +353,7 @@ export async function buildLayers(
     tasks.push(task(group, () => resolveMarkers(group), topmostDatasets(group, PORT_TAXONOMY)))
   }
 
-  const { layers, failed, credits } = await settleTasks(tasks)
+  const { layers, failed, credits, unitsDrawn } = await settleTasks(tasks)
 
   // Legend sources: the colour-encoding layers that actually resolved (surface, region choropleth).
   // Both channels are single-occupancy, so each matches at most one built layer by its primitive;
@@ -352,5 +370,5 @@ export async function buildLayers(
     legends.push({ label: DATASETS[choro.dataset]!.label, values: regionLayer.values!.values(), scale: regionLayer.scale! })
   }
 
-  return { layers, failed, legends, credits }
+  return { layers, failed, legends, credits, unitsDrawn }
 }

@@ -27,6 +27,7 @@ export type {
   ScaleSpec,
   OrderedScaleSpec,
   CategoricalScaleSpec,
+  IdentityScaleSpec,
   RampRef,
   DivergingRamp,
 } from './model'

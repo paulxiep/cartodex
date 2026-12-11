@@ -35,10 +35,17 @@ export interface State {
  *  temporal map opens seasonally relevant. */
 export const defaultMonth = (): number => new Date().getMonth() + 1
 
+/** The geography whose year axis the map follows: the active geography when it resolves at a year,
+ *  else the outline when that does; undefined when neither does. */
+export function yearGeography(s: Pick<State, 'geo' | 'outline'>): GeographyId | undefined {
+  if (GEOGRAPHIES[s.geo].temporal === 'year') return s.geo
+  return s.outline !== undefined && GEOGRAPHIES[s.outline].temporal === 'year' ? s.outline : undefined
+}
+
 /** Whether the map has a year axis: the active or the outline geography resolves at a year. The one
  *  predicate for the hash (parse and encode) and the year control. */
 export function yearActive(s: Pick<State, 'geo' | 'outline'>): boolean {
-  return GEOGRAPHIES[s.geo].temporal === 'year' || (s.outline !== undefined && GEOGRAPHIES[s.outline].temporal === 'year')
+  return yearGeography(s) !== undefined
 }
 
 // Parameter order: view, the bindings in insertion order, month; then the geography context, each

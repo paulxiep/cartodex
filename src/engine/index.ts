@@ -14,7 +14,7 @@ export { compatible } from './compatible'
 export { loadFeatures, loadCountries, loadBorders, loadLand } from './lib/geodata'
 export { flowFeature, greatCirclePoints } from './lib/greatCircle'
 export { resolveColorScale, radiusScale, valueOf, interpolatorByName } from './lib/scales'
-export type { ColorFn, LabelFn, ResolvedScale, OrderedScale, CategoricalScale } from './lib/scales'
+export type { ColorFn, LabelFn, ResolvedScale, OrderedScale, CategoricalScale, IdentityScale } from './lib/scales'
 export { isNominalScale } from './model'
 
 export type {
@@ -31,6 +31,7 @@ export type {
   ScaleSpec,
   OrderedScaleSpec,
   CategoricalScaleSpec,
+  IdentityScaleSpec,
   RampRef,
   DivergingRamp,
   ViewKind,

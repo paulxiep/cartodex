@@ -1,10 +1,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { FeatureCollection } from 'geojson'
-import { baseTasks, settleTasks } from '../../src/app/layer-tasks'
+import { baseTasks, settleTasks, sharedUnits } from '../../src/app/layer-tasks'
 import type { GeometrySource, Task } from '../../src/app/layer-tasks'
 
-const fc = (): FeatureCollection => ({ type: 'FeatureCollection', features: [] })
+// One feature: geometry sources the base draws are non-empty (an empty unit set draws no borders).
+const fc = (): FeatureCollection => ({
+  type: 'FeatureCollection',
+  features: [{ type: 'Feature', id: 'u', geometry: { type: 'Point', coordinates: [0, 0] }, properties: {} }],
+})
+const empty = (): FeatureCollection => ({ type: 'FeatureCollection', features: [] })
 const ok = (credit: string): GeometrySource => ({ credit, load: () => Promise.resolve(fc()) })
 const failing = (credit: string): GeometrySource => ({ credit, load: () => Promise.reject(new Error(`${credit} down`)) })
 
@@ -80,4 +85,49 @@ test('a task that fails or draws nothing earns no credit', async (t) => {
   ])
   assert.deepEqual(r.credits, ['credit: c'])
   assert.deepEqual([...r.failed], ['a'])
+})
+
+test('no units at the year (a real gap): land draws, no borders, no units credit, nothing failed', async () => {
+  const r = await settleTasks(baseTasks({ bordersOnly: false, order: 0, land: ok(LAND), units: { credit: UNITS, load: () => Promise.resolve(empty()) } }))
+  assert.deepEqual(r.layers.map((l) => l.id), ['base-land'])
+  assert.deepEqual(r.credits, [LAND])
+  assert.equal(r.failed.size, 0)
+})
+
+test('shared units: one request for every dependant of a build', async () => {
+  let loads = 0
+  const units = sharedUnits(() => (loads++, Promise.resolve(fc())))
+  const r = await settleTasks(baseTasks({ bordersOnly: false, order: 0, land: ok(LAND), units: { credit: UNITS, load: units } }))
+  await units()
+  await units()
+  assert.equal(loads, 1)
+  assert.deepEqual(r.credits, [LAND, UNITS])
+})
+
+test('blocked units (the year axis failed): nothing is requested, dependants fail, land still draws', async (t) => {
+  t.mock.method(console, 'warn', () => {})
+  let loads = 0
+  const units = sharedUnits(() => (loads++, Promise.resolve(fc())), new Error('year axis of polities unavailable'))
+  const r = await settleTasks([
+    ...baseTasks({ bordersOnly: false, order: 0, land: ok(LAND), units: { credit: UNITS, load: units } }),
+    { keys: ['choropleth:polity'], credits: [UNITS], order: 1, run: async () => (await units(), []) },
+    drawing('marker', 2, ['credit: markers']),
+  ])
+  assert.equal(loads, 0)
+  assert.deepEqual(r.layers.map((l) => l.id), ['base-land', 'marker'])
+  assert.deepEqual(r.credits, [LAND, 'credit: markers'])
+  assert.deepEqual([...r.failed].sort(), ['base', 'choropleth:polity'])
+  await assert.rejects(units(), /year axis/)
+})
+
+test('unitsDrawn: true only when a task drawing the units drew', async (t) => {
+  t.mock.method(console, 'warn', () => {})
+  const drawn = await settleTasks(baseTasks({ bordersOnly: false, order: 0, land: ok(LAND), units: ok(UNITS) }))
+  assert.equal(drawn.unitsDrawn, true)
+  const gap = await settleTasks(baseTasks({ bordersOnly: false, order: 0, land: ok(LAND), units: { credit: UNITS, load: () => Promise.resolve(empty()) } }))
+  assert.equal(gap.unitsDrawn, false)
+  const failed = await settleTasks(baseTasks({ bordersOnly: false, order: 0, land: ok(LAND), units: failing(UNITS) }))
+  assert.equal(failed.unitsDrawn, false)
+  const choropleth = await settleTasks([{ ...drawing('region', 0, [UNITS]), units: true }])
+  assert.equal(choropleth.unitsDrawn, true)
 })

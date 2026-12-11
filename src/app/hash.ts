@@ -14,6 +14,8 @@ import type { ViewId } from '../engine/types'
 import { bindable } from './binding-policy'
 import { DATASETS, LANE_TAXONOMY, PORT_TAXONOMY } from './catalog'
 import { DEFAULT_GEOGRAPHY, isGeographyId } from './geographies'
+import { canonicalYear } from './polities-format'
+import { parseSignedYear } from './year-axis'
 import type { GeographyId } from './geographies'
 import { scaleOverrideFor } from './scale-policy'
 import { yearActive } from './state'
@@ -26,17 +28,18 @@ import type { Taxonomy } from './taxonomy'
 const CHANNEL_TAXONOMY: Partial<Record<ChannelId, Taxonomy>> = { lane: LANE_TAXONOMY, marker: PORT_TAXONOMY }
 export const taxonomyFor = (channel: ChannelId): Taxonomy => CHANNEL_TAXONOMY[channel] ?? {}
 
-const SIGNED_INTEGER = /^-?\d+$/
-
 function isViewId(raw: string | null): raw is ViewId {
   return raw != null && Object.hasOwn(VIEW_META, raw)
 }
 
-/** A strictly written signed integer year; an absent, empty or malformed parameter is no year. */
-function parseYear(raw: string | null): number | undefined {
-  if (raw == null || !SIGNED_INTEGER.test(raw)) return undefined
-  const year = Number(raw)
-  return Number.isSafeInteger(year) ? year : undefined
+/**
+ * The `year=` parameter: a strictly written signed integer (`parseSignedYear`). An absent, empty or
+ * malformed parameter is no year, which the year axis later reads as its last year. Year 0 reads as
+ * 1 BCE (-1).
+ */
+export function parseYear(raw: string | null): number | undefined {
+  const year = raw == null ? undefined : parseSignedYear(raw)
+  return year === undefined ? undefined : canonicalYear(year)
 }
 
 /**
@@ -55,8 +58,10 @@ export function parseHash(hash: string, fallback: State): State {
 
   const geoRaw = params.get('geo')
   const geo: GeographyId = geoRaw != null && isGeographyId(geoRaw) ? geoRaw : DEFAULT_GEOGRAPHY
-  const outlineRaw = params.get('outline')
-  const outline = outlineRaw != null && isGeographyId(outlineRaw) && outlineRaw !== geo ? outlineRaw : undefined
+  // Reference outlines are not drawn until M9 step 5a, so `outline=` is not read yet: a link naming
+  // one parses as if it did not (a modern link with only an outline falls back like any binding-less
+  // legacy link, and nothing emits it). 5a replaces this line with the parse of `outline`.
+  const outline: GeographyId | undefined = undefined
   const year = yearActive({ geo, outline }) ? parseYear(params.get('year')) : undefined
 
   const monthRaw = Number(params.get('month'))

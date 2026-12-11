@@ -13,6 +13,9 @@ export interface Task {
   credits: string[]
   /** index of the task's first binding in the build's input; orders credits only. */
   order: number
+  /** set when the task draws the active geography's units (borders, a unit channel), so a build can
+   *  say whether those units actually drew. */
+  units?: boolean
   /** the task's layers in draw order; empty = nothing to draw. */
   run: () => Promise<ResolvedLayer[]>
 }
@@ -24,6 +27,8 @@ export interface Settled {
   failed: Set<string>
   /** credits of the tasks that drew, by `order` then task order, deduplicated. */
   credits: string[]
+  /** whether a task drawing the active geography's units drew (its reading note then applies). */
+  unitsDrawn: boolean
 }
 
 /** Run every task independently and collect what drew. */
@@ -45,7 +50,18 @@ export async function settleTasks(tasks: Task[]): Promise<Settled> {
   })
   // Array.prototype.sort is stable, so equal orders keep task order.
   const credits = [...new Set(drew.sort((a, b) => a.order - b.order).flatMap((t) => t.credits))]
-  return { layers, failed, credits }
+  return { layers, failed, credits, unitsDrawn: drew.some((t) => t.units === true) }
+}
+
+/**
+ * The active geography's units for one build: requested at most once and shared by every task that
+ * draws on them (borders, choropleth, cartogram, bubbles, unit-field values), so they all draw the
+ * same features or all fail together. When `blocked` is set (a temporal geography whose year axis
+ * failed this build) the units are not requested at all and every dependant rejects with it.
+ */
+export function sharedUnits(load: () => Promise<FeatureCollection>, blocked?: Error): () => Promise<FeatureCollection> {
+  let pending: Promise<FeatureCollection> | undefined
+  return () => (pending ??= blocked ? Promise.reject(blocked) : load())
 }
 
 /** A geometry the base draws, with the credit it earns. */
@@ -66,16 +82,22 @@ export function baseTasks(o: { bordersOnly: boolean; order: number; land: Geomet
     keys: ['base'],
     credits: [o.units.credit],
     order: o.order,
-    run: async () => [
-      {
-        id: 'base-borders',
-        primitive: 'base',
-        features: await o.units.load(),
-        style: o.bordersOnly
-          ? { fill: 'none', stroke: 'rgba(15,22,32,0.6)', strokeWidth: 0.5 }
-          : { fill: 'none', stroke: 'rgba(165,185,210,0.5)', strokeWidth: 0.5 },
-      },
-    ],
+    units: true,
+    // No units (a real gap in a historical record) draws nothing, so the units are not credited.
+    run: async () => {
+      const features = await o.units.load()
+      if (!features.features.length) return []
+      return [
+        {
+          id: 'base-borders',
+          primitive: 'base',
+          features,
+          style: o.bordersOnly
+            ? { fill: 'none', stroke: 'rgba(15,22,32,0.6)', strokeWidth: 0.5 }
+            : { fill: 'none', stroke: 'rgba(165,185,210,0.5)', strokeWidth: 0.5 },
+        },
+      ]
+    },
   }
   if (o.bordersOnly) return [borders]
   const land: Task = {

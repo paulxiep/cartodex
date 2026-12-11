@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseHash, normalizeState } from '../../src/app/hash'
-import { toHash } from '../../src/app/state'
+import { toHash, yearGeography } from '../../src/app/state'
 import type { Binding, State } from '../../src/app/state'
 import { PRESETS, presetHash } from '../../src/app/presets'
 
@@ -121,4 +121,111 @@ test('normalizeState keeps the base and drops bindings the geography cannot bind
     ],
   })
   assert.deepEqual(bindingSet(s.bindings), ['base|land|', 'choropleth|pop-growth|'])
+})
+
+// ── Historical geography (M9 step 4) ──────────────────────────────────────────────────────────
+
+test('a view-only or invalid-only modern link (including a polity binding) opens the fallback', () => {
+  for (const hash of ['#view=equal-earth', '#view=equal-earth&choropleth=polity', '#view=orthographic&area=polity&year=1305']) {
+    assert.equal(parse(hash), F, hash)
+  }
+})
+
+test('an empty historical composition keeps its context and emits geo=, with no year until one resolves', () => {
+  const s = normalizeState(parse('#view=equal-earth&geo=polities'))
+  assert.notEqual(s, F)
+  assert.equal(s.geo, 'polities')
+  assert.deepEqual(s.bindings, [])
+  assert.equal(s.year, undefined)
+  assert.equal(toHash(s), '#view=equal-earth&geo=polities')
+  // once the axis resolves the year, the hash pins it
+  assert.equal(toHash({ ...s, year: 2024 }), '#view=equal-earth&geo=polities&year=2024')
+})
+
+test('a historical context survives every binding being rejected', () => {
+  const s = normalizeState(parse('#view=equal-earth&geo=polities&choropleth=gdp-per-capita&bubble=population&area=nope'))
+  assert.equal(s.geo, 'polities')
+  assert.deepEqual(s.bindings, [])
+})
+
+test('an ISO dataset is rejected on polities and a polity dataset on modern; nominal stays off size channels', () => {
+  const hist = normalizeState(parse('#view=equal-earth&geo=polities&base=land&choropleth=gdp-per-capita&bubble=polity&area=polity&marker=airports'))
+  assert.deepEqual(bindingSet(hist.bindings), ['base|land|', 'marker|airports|'])
+  const modern = parse('#view=equal-earth&base=land&choropleth=polity')
+  assert.deepEqual(bindingSet(modern.bindings), ['base|land|'])
+})
+
+test('a polity map round-trips, and an override suffix on the identity dataset is dropped', () => {
+  const s = normalizeState(parse('#view=equal-earth&base=land&choropleth=polity:linear&geo=polities&year=1305'))
+  assert.deepEqual(bindingSet(s.bindings), ['base|land|', 'choropleth|polity|'])
+  assert.equal(s.year, 1305)
+  const hash = '#view=equal-earth&base=land&choropleth=polity&geo=polities&year=1305'
+  assert.equal(toHash(s), hash)
+  assert.deepEqual(normalizeState(parse(hash)), s)
+})
+
+test('an unknown geography is modern, so polity bindings and the year are dropped', () => {
+  const s = normalizeState(parse('#view=equal-earth&geo=atlantis&base=land&choropleth=polity&year=1305'))
+  assert.equal(s.geo, 'modern')
+  assert.equal(s.year, undefined)
+  assert.equal(toHash(s), '#view=equal-earth&base=land')
+})
+
+test('year parsing: strict signed integers; absent, empty and malformed stay absent; 0 reads as 1 BCE', () => {
+  const yearOf = (raw: string): number | undefined => parse(`#view=equal-earth&geo=polities&year=${raw}`).year
+  assert.equal(parse('#view=equal-earth&geo=polities').year, undefined)
+  for (const raw of ['', 'abc', '1.5', '1e3', '+5', '%2B5', ' 5', '5 ', '0x10', '--5', '-', '1,000', '١٣٠٥']) {
+    assert.equal(yearOf(raw), undefined, JSON.stringify(raw))
+  }
+  assert.equal(yearOf('1305'), 1305)
+  assert.equal(yearOf('-3400'), -3400)
+  assert.equal(yearOf('0'), -1)
+  assert.equal(yearOf('-0'), -1)
+  assert.equal(yearOf('00'), -1)
+  assert.equal(yearOf('007'), 7)
+  // too large to hold exactly: kept at the safe limit of its sign, so the axis clamps it to that end
+  assert.equal(yearOf('99999999999999999999'), Number.MAX_SAFE_INTEGER)
+  assert.equal(yearOf('-99999999999999999999'), -Number.MAX_SAFE_INTEGER)
+  assert.equal(yearOf('9'.repeat(400)), Number.MAX_SAFE_INTEGER)
+})
+
+test('a geography switch keeps the base and eligible bindings and drops what the new units cannot bind', () => {
+  const modern: State = {
+    ...F,
+    bindings: [
+      { channel: 'base', dataset: 'land' },
+      { channel: 'choropleth', dataset: 'gdp-per-capita' },
+      { channel: 'bubble', dataset: 'population' },
+      { channel: 'marker', dataset: 'airports' },
+      { channel: 'surface', dataset: 'sst' },
+    ],
+  }
+  const hist = normalizeState({ ...modern, geo: 'polities' })
+  assert.deepEqual(bindingSet(hist.bindings), ['base|land|', 'marker|airports|', 'surface|sst|'])
+  const withPolity = { ...hist, bindings: [...hist.bindings, { channel: 'choropleth' as const, dataset: 'polity' }], year: 1500 }
+  const back = normalizeState({ ...withPolity, geo: 'modern' })
+  assert.deepEqual(bindingSet(back.bindings), ['base|land|', 'marker|airports|', 'surface|sst|'])
+  // the year is kept in state but only emitted while a geography resolves at a year
+  assert.equal(back.year, 1500)
+  assert.equal(toHash(back), '#view=equirectangular&base=land&surface=sst&marker=airports&month=1')
+})
+
+test('a base-only polity link parses to the base on polities', () => {
+  const s = normalizeState(parse('#view=orthographic&base=land&geo=polities&year=-500'))
+  assert.deepEqual(bindingSet(s.bindings), ['base|land|'])
+  assert.equal(toHash(s), '#view=orthographic&base=land&geo=polities&year=-500')
+})
+
+test('outline= is not read before reference outlines draw (step 5a): no empty map, no year axis', () => {
+  for (const hash of ['#outline=polities', '#view=equal-earth&outline=polities', '#view=equal-earth&outline=polities&year=1500']) {
+    const s = parse(hash)
+    assert.equal(s, F, hash) // a binding-less legacy link, so the default map
+    assert.equal(yearGeography(s), undefined, hash) // so no manifest is requested
+  }
+  const s = normalizeState(parse('#view=equal-earth&base=land&outline=polities&year=1500'))
+  assert.equal(s.outline, undefined)
+  assert.equal(toHash(s), '#view=equal-earth&base=land')
+  const hist = normalizeState(parse('#view=equal-earth&geo=polities&outline=modern&year=1305'))
+  assert.equal(hist.outline, undefined)
+  assert.equal(toHash(hist), '#view=equal-earth&geo=polities&year=1305')
 })

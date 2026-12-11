@@ -22,6 +22,7 @@
 
 import { createMap, getView } from '../engine'
 import type { ResolvedLayer, ViewId } from '../engine'
+import type { GeographyId } from './geographies'
 import { buildLayers } from './layers'
 import type { Binding } from './state'
 import { DEFAULT_TIER, tierFor } from './tiers'
@@ -34,6 +35,9 @@ out.textContent = ''
 interface Composition {
   id: string
   bindings: Binding[]
+  /** the geography and year the composition is drawn on (default: modern, no year). */
+  geo?: GeographyId
+  year?: number
   /** layer subsets timed separately (by layer id), for a per-layer repaint breakdown. */
   breakdown?: Record<string, readonly string[]>
 }
@@ -58,6 +62,18 @@ const COMPOSITIONS: Composition[] = [
     id: 'land',
     bindings: [{ channel: 'base', dataset: 'land' }],
     breakdown: { land: ['base-land'], borders: ['base-borders'], both: ['base-land', 'base-borders'] },
+  },
+  // A dense historical year (1936 has the most small coastal parts): Natural Earth land under the
+  // polities' borders and their identity fill. The polity units are one tier; only land re-tiers.
+  {
+    id: 'polities-1936',
+    geo: 'polities',
+    year: 1936,
+    bindings: [
+      { channel: 'base', dataset: 'land' },
+      { channel: 'choropleth', dataset: 'polity' },
+    ],
+    breakdown: { land: ['base-land'], borders: ['base-borders'], region: ['region-polity-x'] },
   },
 ]
 
@@ -187,7 +203,7 @@ function measureView(
 async function measureComposition(c: Composition): Promise<Record<string, ViewResult>> {
   log(`\n##### composition: ${c.id} #####`)
   const tb = performance.now()
-  const built = await Promise.all(TIERS.map((tier) => buildLayers(c.bindings, { tier, geo: 'modern' })))
+  const built = await Promise.all(TIERS.map((tier) => buildLayers(c.bindings, { tier, geo: c.geo ?? 'modern', year: c.year })))
   const byTier = new Map(TIERS.map((tier, i) => [tier, built[i]!]))
   for (const [tier, b] of byTier) {
     log(`built ${b.layers.length} layers at ${tier}; failed: ${b.failed.size ? [...b.failed].join(',') : 'none'}`)

@@ -114,6 +114,7 @@ const RENDERERS: { [K in Kind]: Body<K> | null } = {
   quantile: (rs) => [bandStrip(rs), scaleRow(rs)],
   threshold: (rs) => [bandStrip(rs), scaleRow(rs)],
   categorical: classList,
+  identity: null,
 }
 
 /** The entry's element, or null when its kind has no legend or nothing to list. */

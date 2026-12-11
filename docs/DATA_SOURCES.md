@@ -3,19 +3,23 @@
 > Generated from the geography registry (`src/app/geographies.ts`) and the dataset catalog
 > (`src/app/catalog.ts`) by `pnpm gen-docs`. Do not edit by hand; edit the registries and
 > regenerate. Every baked snapshot is an open-licensed source, normalised and re-hosted; the
-> in-app attribution string carries the same credit.
+> in-app attribution string carries the same credit. The app serves the same ledger as
+> `sources.html`.
 
 ## Geographies
 
 Land, borders and the units region datasets are drawn on.
 
-| Geography | Provider | Licence |
-|---|---|---|
-| Modern countries | Natural Earth | Public domain |
+| Geography | Provider | Licence | Credit | Changes shipped |
+|---|---|---|---|---|
+| Modern countries | Natural Earth | Public domain | Basemap: Natural Earth (public domain) | — |
+| Historical polities | Seshat Global History Databank, Cliopatria v0.2.2 (doi:10.5281/zenodo.24518977) | CC BY 4.0 | Polities: Seshat Global History Databank, Cliopatria v0.2.2, CC BY 4.0, modified | leaf polities only (composite and relation rows not drawn); coordinates snapped to a 1e5 world grid; rings rewound to d3 winding |
+
+- **Historical polities.** A reconstruction from 508 source maps, not a survey; borders show who controlled the ground, not claims or recognised sovereignty. Each state holds between two source maps and is not verified for every year in between, and frontiers in sparsely documented regions are drawn conservatively. Polygons were traced from rasters and do not always follow the basemap’s coastlines; they are drawn as published, not clipped, so some fill extends over water and small islands keep their shape.
 
 ## Datasets
 
-67 datasets across 9 domains.
+68 datasets across 10 domains.
 
 ### Demographics
 
@@ -128,4 +132,12 @@ Land, borders and the units region datasets are drawn on.
 | Earthquakes (great, since 1900) | `point` | USGS | Public domain (US Gov) |
 | Volcanoes | `point` | NOAA NCEI | Public domain (US Gov) |
 | Tectonic plate boundaries | `lines` | fraxen/tectonicplates (Bird 2003) | ODC-BY 1.0 |
+
+### History
+
+| Dataset | Kind | Provider | Licence |
+|---|---|---|---|
+| Polities (identity colour) | `region` | Seshat Global History Databank, Cliopatria v0.2.2 (doi:10.5281/zenodo.24518977) | CC BY 4.0 |
+
+- **Polities (identity colour).** Polities that coexist and share a border get different colours.
 
