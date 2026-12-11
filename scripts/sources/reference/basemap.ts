@@ -18,6 +18,8 @@ import { topology } from 'topojson-server'
 import { presimplify, quantile, sphericalRingArea, sphericalTriangleArea } from 'topojson-simplify'
 import { quantize } from 'topojson-client'
 import { getJson } from '../_shared'
+import { auditRings, formatAudit, polygonsOf, sphereSize } from '../_topology'
+import type { Ring } from '../_topology'
 
 // One Natural Earth 1:10m source for all three tiers (nvkelso mirror, the same host as the rivers set).
 const NE_10M_COUNTRIES =
@@ -58,11 +60,6 @@ function isoId(p: NeProps): string | undefined {
       ? p.ISO_N3_EH
       : undefined
   return raw?.padStart(3, '0')
-}
-
-// Area on the sphere regardless of ring winding: every country is smaller than a hemisphere.
-function sphereSize(area: number): number {
-  return Math.min(area, 4 * Math.PI - area)
 }
 
 // One id per country. A territory that still carries its parent's code (Ashmore and Cartier Is. has
@@ -161,14 +158,12 @@ export async function buildBasemap(): Promise<BaseTier[]> {
 
   return TIERS.map(({ file, keep }) => {
     const topo = quantize(simplifyTier(pre, quantile(pre, keep)), QUANT)
+    // Report how the shipped rings read to d3 after quantization. Antimeridian segments are expected
+    // here: the stitched Russia and Fiji rings cross 180 degrees by design.
+    console.log(`  basemap: ${file} rings after quantization: ${formatAudit(auditRings(topo, 'countries'))}`)
     return { file, topo, countries: (topo.objects['countries'] as GeometryCollection).geometries.length }
   })
 }
-
-type Ring = number[] // arc indexes; ~i is arc i reversed
-
-const polygonsOf = (g: GeometryObject): Ring[][] =>
-  g.type === 'Polygon' ? [g.arcs] : g.type === 'MultiPolygon' ? g.arcs : []
 
 const sameVertex = (a: Position, b: Position): boolean => a[0] === b[0] && a[1] === b[1]
 
