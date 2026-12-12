@@ -10,9 +10,8 @@
 // must be clean -> the snapshot, one MultiPolygon per class with `properties.value` = code. The
 // geometry is the 0.5 degree cell lattice as is: no clip, no simplification (see M8 step 2's gate).
 
-import { createHash } from 'node:crypto'
-import { listZipEntries, readZipEntry, urlZipSource } from '../_zip'
-import type { ZipEntry } from '../_zip'
+import { listZipEntries, readPinnedEntry, urlZipSource } from '../_zip'
+import type { MemberPin } from '../_zip'
 import type { ClassGrid } from './adapters/classGrid'
 import { checkPartition, classGridToPolygons } from './adapters/classPolygons'
 import type { ClassFeatures } from './adapters/classPolygons'
@@ -20,20 +19,10 @@ import { decodeClassGeoTiff } from './adapters/classRaster'
 import { KOPPEN_TABLE } from '../../../src/app/koppen-classes'
 import type { KoppenClass } from '../../../src/app/koppen-classes'
 
-export interface KoppenMemberPin {
-  name: string
-  compressedSize: number
-  size: number
-  /** CRC-32 from the zip central directory */
-  crc32: number
-  /** SHA-256 of the decompressed member */
-  sha256: string
-}
-
 export const KOPPEN_ARCHIVE_URL = 'https://ndownloader.figshare.com/files/61012822'
 export const KOPPEN_ARCHIVE_BYTES = 130_618_411
 
-export const KOPPEN_TIF_PIN: KoppenMemberPin = {
+export const KOPPEN_TIF_PIN: MemberPin = {
   name: '1991_2020/koppen_geiger_0p5.tif',
   compressedSize: 19_734,
   size: 21_538,
@@ -41,7 +30,7 @@ export const KOPPEN_TIF_PIN: KoppenMemberPin = {
   sha256: 'd48c432dd4556963b25bda2405885d70eae899096c62e46b5e3ce8833e09c6f0',
 }
 
-export const KOPPEN_LEGEND_PIN: KoppenMemberPin = {
+export const KOPPEN_LEGEND_PIN: MemberPin = {
   name: 'legend.txt',
   compressedSize: 870,
   size: 2_410,
@@ -73,25 +62,6 @@ export function parseKoppenLegend(text: string): KoppenLegendRow[] {
   return rows
 }
 
-const hex = (n: number): string => n.toString(16).padStart(8, '0')
-
-function pinnedEntry(entries: ZipEntry[], pin: KoppenMemberPin): ZipEntry {
-  const e = entries.find((x) => x.name === pin.name)
-  if (!e) throw new Error(`koppen: member "${pin.name}" not found in the archive`)
-  if (e.compressedSize !== pin.compressedSize || e.size !== pin.size) {
-    throw new Error(`koppen: "${pin.name}" is ${e.compressedSize}/${e.size} bytes (compressed/uncompressed), pinned ${pin.compressedSize}/${pin.size}`)
-  }
-  if (e.crc32 !== pin.crc32) {
-    throw new Error(`koppen: "${pin.name}" central-directory CRC-32 ${hex(e.crc32)} differs from pinned ${hex(pin.crc32)}`)
-  }
-  return e
-}
-
-function checkSha(name: string, bytes: Uint8Array, pin: KoppenMemberPin): void {
-  const sha = createHash('sha256').update(bytes).digest('hex')
-  if (sha !== pin.sha256) throw new Error(`koppen: SHA-256 of "${name}" is ${sha}, pinned ${pin.sha256}`)
-}
-
 /** Range-read the pinned members, verify every pin, and decode the raster. */
 export async function fetchKoppenInputs(): Promise<{ grid: ClassGrid; legend: string }> {
   const src = urlZipSource(KOPPEN_ARCHIVE_URL)
@@ -100,12 +70,8 @@ export async function fetchKoppenInputs(): Promise<{ grid: ClassGrid; legend: st
     throw new Error(`koppen: archive is ${tail.total} bytes, pinned ${KOPPEN_ARCHIVE_BYTES} (new Figshare version?)`)
   }
   const entries = await listZipEntries(src)
-  const tifEntry = pinnedEntry(entries, KOPPEN_TIF_PIN)
-  const legendEntry = pinnedEntry(entries, KOPPEN_LEGEND_PIN)
-  const tif = await readZipEntry(src, tifEntry) // size + CRC-32 verified inside
-  const legendBytes = await readZipEntry(src, legendEntry)
-  checkSha(KOPPEN_TIF_PIN.name, tif, KOPPEN_TIF_PIN)
-  checkSha(KOPPEN_LEGEND_PIN.name, legendBytes, KOPPEN_LEGEND_PIN)
+  const tif = await readPinnedEntry('koppen', src, entries, KOPPEN_TIF_PIN)
+  const legendBytes = await readPinnedEntry('koppen', src, entries, KOPPEN_LEGEND_PIN)
   const grid = await decodeClassGeoTiff(tif)
   return { grid, legend: new TextDecoder().decode(legendBytes) }
 }

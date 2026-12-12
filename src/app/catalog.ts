@@ -13,7 +13,11 @@
 // Pure vocabulary only (no DOM/d3), so the Node producer can import this module.
 import type { CategoricalClass, DatasetKind, DivergingRamp, OrderedScaleType, RampRef } from '../engine/model'
 import type { Taxonomy } from './taxonomy'
+import { GEOGRAPHIES } from './geographies'
+import type { CreditLinks, GeographyId, UnitField, UnitNameField } from './geographies'
+import type { CartogramMode } from './cartogram'
 import { KOPPEN_CLASSES } from './koppen-classes'
+import { POLITY_PALETTE_SIZE } from './polities-format'
 
 /** Thematic grouping for the composer. Open taxonomy: maritime/environment land in M3,
  *  hazards in M4. */
@@ -27,6 +31,7 @@ export type DomainId =
   | 'maritime'
   | 'environment'
   | 'hazards'
+  | 'history'
 
 export const DOMAIN_ORDER: DomainId[] = [
   'demographics',
@@ -38,6 +43,7 @@ export const DOMAIN_ORDER: DomainId[] = [
   'maritime',
   'environment',
   'hazards',
+  'history',
 ]
 
 export const DOMAIN_LABELS: Record<DomainId, string> = {
@@ -50,11 +56,23 @@ export const DOMAIN_LABELS: Record<DomainId, string> = {
   maritime: 'Maritime',
   environment: 'Environment',
   hazards: 'Hazards',
+  history: 'History',
 }
 
-export type DataSource =
+/** A source fetched from a URL: a re-hosted snapshot (basename under public/data/) or a client-side
+ *  fetch joined on a key. Only these have a URL. */
+export type UrlSource =
   | { mode: 'baked'; snapshot: string } // re-hosted open snapshot; basename under public/data/
   | { mode: 'client'; url: string; join: { sourceKey: string; geomKey: string } }
+
+/** A region dataset whose values are a field of its geography's resolved units (a polity's
+ *  identity colour, its dated area): no file of its own, values keyed by unit id at the map's year. */
+export interface UnitSource {
+  mode: 'unit'
+  field: UnitField
+}
+
+export type DataSource = UrlSource | UnitSource
 
 /** Colour defaults for a dataset whose values are magnitudes: an ordered scale type the binding may
  *  override, plus the ramp, breaks, and diverging split it draws with. Carries no class table. */
@@ -69,6 +87,7 @@ interface OrderedColorDefaults {
   /** `surface`: a diverging colour ramp whose two sides meet at a pivot (sea level for relief). */
   defaultDiverging?: DivergingRamp
   classes?: never
+  palette?: never
 }
 
 /** Colour for a dataset whose values are class codes: the categorical scale is a property of the
@@ -80,14 +99,50 @@ interface CategoricalColor {
   defaultRamp?: never
   defaultThresholds?: never
   defaultDiverging?: never
+  palette?: never
 }
+
+/** Colour for a dataset whose values are indexes into a palette assigned at build time (a polity's
+ *  identity colour, chosen so neighbours differ): the identity scale is a property of the data
+ *  (never overridden), has no legend, and requires its palette. */
+interface IdentityColor {
+  defaultScale: 'identity'
+  palette: readonly string[]
+  classes?: never
+  defaultRamp?: never
+  defaultThresholds?: never
+  defaultDiverging?: never
+}
+
+/** Where a dataset's values come from. A unit-field source reads its geography's resolved units, so
+ *  it is a region dataset that names its geography explicitly; every other row is URL-backed. */
+type Sourced =
+  | {
+      source: UrlSource
+      /** `region`: the geography whose unit ids the values are keyed by (default `'modern'`, ISO
+       *  numeric countries). A region dataset binds only while its geography is active. Read for
+       *  region datasets only. */
+      units?: GeographyId
+      unitName?: never
+      labelBy?: never
+    }
+  | {
+      kind: 'region'
+      source: UnitSource
+      units: GeographyId
+      /** a text field of the units shown as each unit's name in this dataset's tooltip (the composite
+       *  view names a unit within its group); default the unit's own name. */
+      unitName?: UnitNameField
+      /** a text field of the units that labels them on the map (style.labels): units sharing its
+       *  value get one label between them (one name per composite); default each unit by its name. */
+      labelBy?: UnitNameField
+    }
 
 interface DatasetBase {
   id: string
   label: string
   kind: DatasetKind
   domain: DomainId
-  source: DataSource
   /** ledger fields (rendered as in-app attribution and generated into docs/DATA_SOURCES.md). */
   provider: string
   license: string
@@ -109,11 +164,23 @@ interface DatasetBase {
    *  coarse default (WP-2 lazy geometry). The plain snapshot is the coarse tier. Heavy line/surface
    *  layers only (rivers today), so the world-fit view draws light geometry and detail loads on zoom. */
   hasFineTier?: boolean
+  /** links inside `attribution` (see geographies.ts `CreditLinks`). */
+  creditLinks?: CreditLinks
+  /** region: what the value means on the area (cartogram) channel (see `CartogramMode`); default
+   *  `magnitude`. `density` for a value that is itself an area. */
+  cartogram?: CartogramMode
+  /** what a reader should know about this dataset specifically, in one sentence: shown under the
+   *  dataset in the composer and generated into the ledger. How to read the units it is drawn on
+   *  belongs to the geography's note. */
+  note?: string
+  /** the rest of the note, disclosed on demand in the composer and in full in the ledger. */
+  noteDetail?: string
 }
 
-/** A dataset row. Its colour defaults are either ordered (magnitudes) or categorical (class codes);
- *  a categorical row without a class table does not compile. */
-export type Dataset = DatasetBase & (OrderedColorDefaults | CategoricalColor)
+/** A dataset row. Its colour defaults are ordered (magnitudes), categorical (class codes) or identity
+ *  (palette indexes); a categorical row without a class table, an identity row without a palette, or
+ *  a unit-field row without an explicit region geography does not compile. */
+export type Dataset = DatasetBase & Sourced & (OrderedColorDefaults | CategoricalColor | IdentityColor)
 
 // ── World Bank WDI indicator table (shared with the producer) ─────────────────────────────
 // `id` is the dataset id and the wdi-<id>.json snapshot basename; `code` is the WB v2 code;
@@ -312,6 +379,19 @@ export const SST_LEVELS = [-2, 0, 4, 8, 12, 16, 20, 24, 28, 30]
 // so it reads as an ocean-heat scale rather than a diverging one.
 export const SST_RAMP: RampRef = ['#04127a', '#1d54b5', '#2e8bcc', '#25b3a0', '#5fc95a', '#c3d92f', '#f2d024', '#f29423', '#e0562a', '#a11f1a']
 
+// ── Historical polity identity palette (M9) ─────────────────────────────────────────────────────
+// The producer assigns each unit (and group) a colour index below POLITY_PALETTE_SIZE so that units
+// sharing a border at the same time differ; these are the colours the indexes draw. d3's Set3,
+// with two swaps for the dark map (sphere #0d1826, land #2b3644): its grey (#d9d9d9) read as
+// no-data and sat within OKLab 0.06 of the pink and the mint, so it becomes a tan (#c49c94); its
+// second yellow (#ffed6f, 0.07 from #ffffb3) becomes a golden #ffd92f. Every colour has at least
+// 4:1 contrast against the land, and the closest pair (lavender #bebada / blue #80b1d3) is 0.086
+// apart in OKLab. Typed to the producer's size, so a palette of another length does not compile.
+export const POLITY_PALETTE = [
+  '#8dd3c7', '#ffffb3', '#bebada', '#fb8072', '#80b1d3', '#fdb462',
+  '#b3de69', '#fccde5', '#c49c94', '#bc80bd', '#ccebc5', '#ffd92f',
+] as const satisfies readonly string[] & { length: typeof POLITY_PALETTE_SIZE }
+
 export const DATASETS: Record<string, Dataset> = {
   ...Object.fromEntries(WDI_INDICATORS.map((ind) => [ind.id, wdiDataset(ind)])),
   airports: {
@@ -476,6 +556,64 @@ export const DATASETS: Record<string, Dataset> = {
     // light, and the finer tier (rivers-fine.json, ~107k vertices) loads once zoom leaves the default
     // base tier.
     hasFineTier: true,
+  },
+  // ── Historical polities (M9): the polity map's own identity colouring ─────────────────────
+  // Colour-only (a palette index is a class code, not a magnitude), so it binds the choropleth and
+  // never a size channel (binding-policy.ts). Its values are the units' build-time colour indexes.
+  polity: {
+    id: 'polity',
+    label: 'Polities (identity colour)',
+    kind: 'region',
+    domain: 'history',
+    units: 'polities',
+    source: { mode: 'unit', field: 'color' },
+    provider: GEOGRAPHIES.polities.provider,
+    license: GEOGRAPHIES.polities.license,
+    // The same credit as the geography's units, so a polity map shows it once, with the same links.
+    attribution: GEOGRAPHIES.polities.attribution,
+    defaultScale: 'identity',
+    palette: POLITY_PALETTE,
+    note: 'Polities that coexist and share a border get different colours.',
+  },
+  // Composite identity (G4): each unit coloured as the outermost composite it belonged to at the start
+  // of its record (an empire, a confederation), the producer's choice, read as shipped; a unit in no
+  // composite keeps its own colour. Colour-only like `polity`. The tooltip names the unit within its
+  // composite. Relation rows (personal unions, vassalage) are not drawn or named (deferred).
+  'polity-composite': {
+    id: 'polity-composite',
+    label: 'Polities by composite (identity colour)',
+    kind: 'region',
+    domain: 'history',
+    units: 'polities',
+    source: { mode: 'unit', field: 'groupColor' },
+    unitName: 'compositeName',
+    // Labels name the composite once (one "Holy Roman Empire" over all its members), not each member.
+    labelBy: 'compositeGroup',
+    provider: GEOGRAPHIES.polities.provider,
+    license: GEOGRAPHIES.polities.license,
+    attribution: GEOGRAPHIES.polities.attribution,
+    defaultScale: 'identity',
+    palette: POLITY_PALETTE,
+    note: 'Each polity takes the colour of the outermost composite (an empire, a confederation) it belonged to when its record starts; polities outside any composite keep their own colour.',
+  },
+  // Source area: each record's own km² figure (dated: it changes between records), bindable to every
+  // region channel. Heavy-tailed (city-states to empires), so quantile colour like `land-area`; size
+  // channels use their sqrt scale.
+  'polity-area': {
+    id: 'polity-area',
+    label: 'Polity area (km², source)',
+    kind: 'region',
+    domain: 'history',
+    units: 'polities',
+    source: { mode: 'unit', field: 'area' },
+    provider: GEOGRAPHIES.polities.provider,
+    license: GEOGRAPHIES.polities.license,
+    attribution: GEOGRAPHIES.polities.attribution,
+    defaultScale: 'quantile',
+    defaultRamp: 'BuGn',
+    // An area on the area channel: drawn at its km², not scaled by it on top of its own size.
+    cartogram: 'density',
+    note: 'The source’s area for the whole record in km², not the area of the polygon as drawn here; it changes from one record of a polity to the next.',
   },
   // ── Submarine cables (M4, maritime): the other network under the sea ─────────────────────
   cables: {

@@ -1,9 +1,10 @@
 import { defineConfig } from 'vite'
 
-// Cartodex ships three HTML entry points:
+// Cartodex ships four HTML entry points:
 //   index.html     - the gallery / "codex" of preset (view x layers) combos
 //   compose.html   - the composer (view picker + layer toggles), deep-linked via the URL hash
 //   changelog.html - the changelog, rendered from CHANGELOG.md
+//   sources.html   - the data-sources ledger, rendered from the registries (src/app/ledger.ts)
 // Relative base ('./') keeps assets working at any host root (Cloudflare Pages custom domain).
 export default defineConfig({
   base: './',
@@ -20,6 +21,7 @@ export default defineConfig({
         main: 'index.html',
         compose: 'compose.html',
         changelog: 'changelog.html',
+        sources: 'sources.html',
       },
       output: {
         // Split the heavy, cacheable code the composer needs into vendor chunks so the gallery

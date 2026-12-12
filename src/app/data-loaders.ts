@@ -11,13 +11,14 @@ import { extent } from 'd3-array'
 import type { Feature, FeatureCollection, Point } from 'geojson'
 import { flowFeature } from '../engine'
 import { DATASETS } from './catalog'
-import type { Dataset } from './catalog'
+import type { Dataset, UrlSource } from './catalog'
 import type { Tier } from './tiers'
+import { unitFieldValues } from './unit-values'
 
 // Where the browser reads baked snapshots. Dev serves them from the app itself
 // (`public/data/` -> `./data/`); production points VITE_DATA_BASE at the R2/CDN host the
 // scheduled producer writes to, so data refreshes without an app redeploy.
-const DATA_BASE = import.meta.env.VITE_DATA_BASE ?? `${import.meta.env.BASE_URL}data/`
+export const DATA_BASE: string = import.meta.env.VITE_DATA_BASE ?? `${import.meta.env.BASE_URL}data/`
 
 /** URL of a self-hosted base-geometry tier (a `countries` topology), same-origin from DATA_BASE. Passed
  *  to the engine's geometry loaders, whose own default stays the CDN so the engine remains standalone. */
@@ -27,12 +28,20 @@ export function baseGeometryUrl(tier: Tier): string {
 
 const mm = (m: number): string => String(m).padStart(2, '0')
 
+// A dataset's URL-backed source. A unit-field dataset has no file: its values come from the resolved
+// units (regionValues), so asking a file loader for it is a wiring error, reported by name.
+function urlSourceOf(ds: Dataset): UrlSource {
+  if (ds.source.mode === 'unit') throw new Error(`dataset ${ds.id} reads unit field "${ds.source.field}" and has no URL`)
+  return ds.source
+}
+
 // Resolve a dataset to its snapshot URL. A `temporal: 'monthly'` dataset (winds/currents/SST) is
 // baked per month as `<base>-MM.json`; the active month (from the composer's global month control)
 // selects which one loads, so only the shown month is fetched. Non-temporal datasets ignore `month`.
 function urlOf(ds: Dataset, month?: number, fine?: boolean): string {
-  if (ds.source.mode !== 'baked') return ds.source.url
-  let snapshot = ds.source.snapshot
+  const source = urlSourceOf(ds)
+  if (source.mode !== 'baked') return source.url
+  let snapshot = source.snapshot
   if (ds.temporal === 'monthly' && month != null) snapshot = snapshot.replace(/\.json$/, `-${mm(month)}.json`)
   // Lazy geometry: a heavy layer with a finer tier reads `<snapshot>-fine.json` when zoomed in.
   if (fine && ds.hasFineTier) snapshot = snapshot.replace(/\.json$/, '-fine.json')
@@ -108,6 +117,16 @@ export async function loadRegionValues(ds: Dataset): Promise<RegionValues> {
   const values = new Map<string | number, number>()
   for (const [k, v] of Object.entries(table)) values.set(k, v)
   return { values, domain: extentOf(values.values()) }
+}
+
+/**
+ * A region dataset's values, keyed by the unit ids of the geography it binds on. A URL-backed table
+ * (`baked`, `client`) loads as before; a unit-field source reads `field` off `units()`, the units the
+ * layer build resolved for this apply (the same collection the borders and region paths draw, at the
+ * context's year), so the ids match by construction and nothing extra is fetched.
+ */
+export async function regionValues(ds: Dataset, units: () => Promise<FeatureCollection>): Promise<RegionValues> {
+  return ds.source.mode === 'unit' ? unitFieldValues(await units(), ds.source.field) : loadRegionValues(ds)
 }
 
 export interface PointData {

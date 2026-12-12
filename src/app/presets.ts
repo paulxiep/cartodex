@@ -3,8 +3,9 @@
 // spans the four views, the major channels, and distinct domains.
 
 import type { ViewId } from '../engine'
-import type { Binding } from './layers'
 import { toHash, defaultMonth } from './state'
+import type { Binding } from './state'
+import { DEFAULT_GEOGRAPHY } from './geographies'
 
 export interface Preset {
   id: string
@@ -129,5 +130,5 @@ export const PRESETS: Preset[] = [
 ]
 
 export function presetHash(p: Preset): string {
-  return toHash({ view: p.view, bindings: p.bindings, month: p.month ?? defaultMonth() })
+  return toHash({ view: p.view, geo: DEFAULT_GEOGRAPHY, bindings: p.bindings, month: p.month ?? defaultMonth() })
 }
