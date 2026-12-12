@@ -8,11 +8,14 @@
 
 import type { Feature } from 'geojson'
 import type { GeoPath } from 'd3-geo'
-import type { PrimitiveRenderer, ResolvedLayer, RenderContext, SvgGroup } from '../types'
+import type { LabelStyle, PrimitiveRenderer, ResolvedLayer, RenderContext, SvgGroup } from '../types'
 import { resolveColorScale, valueOf } from '../lib/scales'
 import type { ResolvedScale } from '../lib/scales'
 import { showTooltip, hideTooltip } from '../lib/tooltip'
 import { areaScales } from '../lib/cartogram'
+import { select } from 'd3-selection'
+import { HALO, LABEL_FONT_FAMILY, LINE_HEIGHT, labelRegions, placeLabels, projectFeature, stubMeasure, transformRings } from '../lib/labels'
+import type { PlacedLabel, ScreenTransform, TextMeasure } from '../lib/labels'
 
 const NO_DATA = '#222831'
 
@@ -61,11 +64,11 @@ function fillFn(layer: ResolvedLayer, scale: ResolvedScale | undefined): (f: Fea
 
 // Cartogram transform per feature: scale in place around the (screen-space) centroid by the
 // factor lib/cartogram.ts derives (p90 reference, clamped). Returns null for regions without an
-// area value.
+// area value. The labels read the same transform, so they follow the displayed cartogram.
 function areaTransform(
   layer: ResolvedLayer,
   path: GeoPath,
-): ((f: Feature) => string | null) | null {
+): ((f: Feature) => ScreenTransform | null) | null {
   const scaleOf = areaScales(layer.area)
   if (!scaleOf) return null
   return (f) => {
@@ -73,8 +76,76 @@ function areaTransform(
     if (k == null) return null
     const [cx, cy] = path.centroid(f)
     if (!Number.isFinite(cx) || !Number.isFinite(cy)) return null
-    return `translate(${cx},${cy}) scale(${k}) translate(${-cx},${-cy})`
+    return { cx, cy, k }
   }
+}
+
+// Label widths as the browser renders them: canvas text metrics in exactly the label font, cached
+// per size and line (the same answer every paint).
+let measureCtx: CanvasRenderingContext2D | null | undefined
+const measured = new Map<string, { width: number; height: number }>()
+const measureLabel: TextMeasure = (text, size) => {
+  const key = `${size}|${text}`
+  let m = measured.get(key)
+  if (m === undefined) {
+    if (measureCtx === undefined) measureCtx = document.createElement('canvas').getContext('2d')
+    if (measureCtx) {
+      measureCtx.font = `${size}px ${LABEL_FONT_FAMILY}`
+      const t = measureCtx.measureText(text)
+      m = { width: t.width, height: t.fontBoundingBoxAscent + t.fontBoundingBoxDescent }
+    } else m = stubMeasure(text, size)
+    measured.set(key, m)
+  }
+  return m
+}
+
+const transformAttr = ({ cx, cy, k }: ScreenTransform): string => `translate(${cx},${cy}) scale(${k}) translate(${-cx},${-cy})`
+
+// The layer's labels (style.labels): each unit's name placed in screen space on the geometry as drawn
+// (lib/labels.ts), in the renderer's overlay above every layer (so an outline or bubbles drawn later
+// do not paint over a name), never taking the pointer, so hover reaches the region beneath. A dark halo (the stroke, painted under the fill) keeps a name legible on any fill.
+function drawLabels(
+  group: SvgGroup,
+  layer: ResolvedLayer,
+  ctx: RenderContext,
+  style: LabelStyle,
+  projected: ReadonlyMap<Feature, [number, number][][]>,
+  transform: ((f: Feature) => ScreenTransform | null) | null,
+): void {
+  // Every painted feature is a region, in paint order, so a label is placed only where its unit is
+  // topmost (lib/labels.ts labelRegions).
+  const regions = labelRegions(layer.features.features, style, (f) => transformRings(projected.get(f) ?? [], transform?.(f)))
+  const placed = placeLabels(regions, ctx.width, ctx.height, measureLabel)
+  const host = ctx.overlay ?? group
+  host
+    .append('g')
+    .attr('class', 'region-labels')
+    .attr('pointer-events', 'none')
+    .selectAll<SVGTextElement, PlacedLabel>('text')
+    .data(placed)
+    .join('text')
+    .attr('x', (d) => d.x)
+    .attr('y', (d) => d.y)
+    .attr('font-size', (d) => d.size)
+    .attr('text-anchor', 'middle')
+    .attr('dominant-baseline', 'central')
+    .attr('font-family', LABEL_FONT_FAMILY)
+    .attr('fill', 'rgba(250,248,242,0.95)')
+    .attr('stroke', 'rgba(8,10,14,0.85)')
+    .attr('stroke-width', HALO)
+    .attr('stroke-linejoin', 'round')
+    .attr('paint-order', 'stroke')
+    .each(function (d) {
+      // One tspan per line, the block centred on the label's y.
+      const text = select(this)
+      d.lines.forEach((line, i) => {
+        text
+          .append('tspan')
+          .attr('x', d.x)
+          .attr('dy', i === 0 ? `${(-(d.lines.length - 1) * LINE_HEIGHT) / 2}em` : `${LINE_HEIGHT}em`)
+          .text(line)
+      })
+    })
 }
 
 export const regionRenderer: PrimitiveRenderer = {
@@ -86,11 +157,23 @@ export const regionRenderer: PrimitiveRenderer = {
     const scale = layer.values && layer.scale ? resolveColorScale(layer.values.values(), layer.scale) : undefined
     const fill = fillFn(layer, scale)
     const transform = areaTransform(layer, path)
+    // With labels, one projection pass per feature gives both the path and the rings the labels are
+    // placed on (the same `d` as path(f)); without, the path alone, exactly as before.
+    const labels = layer.style.labels
+    const projection = ctx.projector.projection
+    const projected = new Map<Feature, [number, number][][]>()
+    const d = labels && projection
+      ? (f: Feature): string => {
+          const out = projectFeature(projection, f)
+          projected.set(f, out.rings)
+          return out.d
+        }
+      : (f: Feature): string => path(f) ?? ''
     const sel = group
       .selectAll<SVGPathElement, Feature>('path')
       .data(layer.features.features)
       .join('path')
-      .attr('d', (f) => path(f) ?? '')
+      .attr('d', d)
       .attr('fill', fill)
       .attr('stroke', layer.style.stroke ?? 'rgba(0,0,0,0.3)')
       .attr('stroke-width', layer.style.strokeWidth ?? 0.4)
@@ -98,7 +181,11 @@ export const regionRenderer: PrimitiveRenderer = {
         showTooltip(tooltipText(f, readValue(layer, f), scale), e.clientX, e.clientY),
       )
       .on('pointerleave', hideTooltip)
-    if (transform) sel.attr('transform', (f) => transform(f))
+    if (transform) sel.attr('transform', (f) => {
+      const t = transform(f)
+      return t ? transformAttr(t) : null
+    })
+    if (labels && projection) drawLabels(group, layer, ctx, labels, projected, transform)
   },
   // The cartogram scales a region up to AREA_CLAMP times around its centroid, far past its own
   // bounds, so a layer with an area binding is drawn without culling.

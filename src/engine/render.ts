@@ -144,7 +144,6 @@ export function createMap(container: HTMLElement, options: MapOptions): MapHandl
       flatProjection.translate([baseFlatTranslate[0] + savedPan[0], baseFlatTranslate[1] + savedPan[1]])
       if (projector.path) clampFlatPan(flatProjection, projector.path, width, height)
     }
-    const ctx: RenderContext = { view, projector, width, height }
 
     const svg = select(container)
       .append('svg')
@@ -165,8 +164,13 @@ export function createMap(container: HTMLElement, options: MapOptions): MapHandl
       ? root.append('path').attr('class', 'cartodex-graticule').attr('fill', 'none').attr('stroke', 'rgba(130,150,180,0.16)').attr('stroke-width', 0.5)
       : null
 
+    // Overlay above every layer (labels): marks that must not be painted over by a later layer (an
+    // outline, bubbles). Cleared each paint; never takes the pointer, so hover reaches the layers.
+    const overlayGroup = root.append('g').attr('class', 'cartodex-overlay').attr('pointer-events', 'none')
+    const ctx: RenderContext = { view, projector, width, height, overlay: overlayGroup }
+
     // Marker at the projection center (drawn on top), for azimuthal / polar readability. Layer
-    // groups are inserted before it, so it stays on top when they are rebuilt.
+    // groups are inserted before the overlay, so overlay and marker stay on top when they are rebuilt.
     const centerGroup =
       view.showCenter && projector.projection ? root.append('g').attr('class', 'cartodex-center') : null
 
@@ -174,7 +178,7 @@ export function createMap(container: HTMLElement, options: MapOptions): MapHandl
     function buildLayerGroups(): void {
       for (const { group } of layerGroups) group.remove()
       layerGroups = layers.map((layer) => ({
-        group: root.insert('g', '.cartodex-center').attr('class', `layer-${layer.primitive} layer-${layer.id}`),
+        group: root.insert('g', '.cartodex-overlay').attr('class', `layer-${layer.primitive} layer-${layer.id}`),
         layer,
       }))
     }
@@ -190,6 +194,7 @@ export function createMap(container: HTMLElement, options: MapOptions): MapHandl
       }
       // Each layer drops the features outside the viewport, widened by how far its primitive draws
       // past the geometry (see lib/cull).
+      overlayGroup.selectAll('*').remove()
       for (const { group, layer } of layerGroups) {
         group.selectAll('*').remove()
         const renderer = getPrimitive(layer.primitive)

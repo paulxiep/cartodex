@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { acceptsBinding } from '../../src/app/binding-policy'
 import { normalizeState, parseHash } from '../../src/app/hash'
 import { DATASETS } from '../../src/app/catalog'
-import { landedState, withBase, withGeography, withMulti, withOutline, withSingle } from '../../src/app/state-edits'
+import { landedState, withBase, withGeography, withLabels, withMulti, withOutline, withSingle } from '../../src/app/state-edits'
 import { toHash, yearGeography } from '../../src/app/state'
 import type { State } from '../../src/app/state'
 import type { YearAxis } from '../../src/app/year-axis'
@@ -23,6 +23,7 @@ function sameMap(a: State, b: State): void {
   assert.equal(a.geo, b.geo)
   assert.equal(a.year, b.year)
   assert.equal(a.outline, b.outline)
+  assert.equal(a.labels, b.labels)
   assert.deepEqual(set(a), set(b))
   if (a.bindings.some((x) => DATASETS[x.dataset]?.temporal)) assert.equal(a.month, b.month)
 }
@@ -130,4 +131,27 @@ test('every outline combination lands as the map its hash reopens', () => {
       }
     }
   }
+})
+
+test('labels: one toggle on either geography, kept across a geography switch, and the landed map round-trips', () => {
+  let s = withLabels(F, true)
+  assert.equal(s.labels, true)
+  assert.equal(withLabels(s, true), s) // no change, same state
+  // On a modern map with no binding to name (the base only): kept, and the hash reopens it.
+  assert.equal(toHash(s), '#view=equirectangular&base=land&labels=1')
+  sameMap(s, reopened(s))
+  // A labelled polity map, at a resolved year.
+  s = withSingle(withGeography(s, 'polities'), 'choropleth', 'polity-composite')
+  const landed = landedState(s, AXIS)
+  assert.equal(toHash(landed), '#view=equirectangular&base=land&choropleth=polity-composite&geo=polities&year=2024&labels=1')
+  sameMap(landed, reopened(landed))
+  // Off: the parameter goes, and the state has no labels key.
+  const off = withLabels(landed, false)
+  assert.equal('labels' in off, false)
+  assert.equal(toHash(off), '#view=equirectangular&base=land&choropleth=polity-composite&geo=polities&year=2024')
+  sameMap(off, reopened(off))
+  // Only `labels=1` turns them on.
+  assert.equal(parseHash('#view=equal-earth&choropleth=gdp-per-capita&labels=yes', F).labels, undefined)
+  // A labels-only link is not a legacy empty link: it keeps the toggle.
+  assert.equal(parseHash('#view=equal-earth&labels=1', F).labels, true)
 })

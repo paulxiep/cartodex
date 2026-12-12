@@ -98,6 +98,17 @@ export interface LayerStyle {
   arcColor?: string
   /** flow/point: drop features whose value is below this threshold (density knob). */
   minValue?: number
+  /** region: name the units on the map (lib/labels.ts). Off when unset: the layer draws exactly as
+   *  without labels. */
+  labels?: LabelStyle
+}
+
+/** Region labels: which feature property holds each label's text, and optionally which property
+ *  groups features into one label (units sharing a value pool their area and get one label, e.g. one
+ *  name per empire). Without a group field, features sharing an id pool (a cartogram's parts). */
+export interface LabelStyle {
+  textField: string
+  groupField?: string
 }
 
 /**
@@ -138,6 +149,10 @@ export interface RenderContext {
   readonly projector: Projector
   readonly width: number
   readonly height: number
+  /** A group above every layer, cleared each paint and never taking the pointer: a primitive puts
+   *  marks there that a later layer must not paint over (region labels under an outline or bubbles).
+   *  Absent outside the renderer (tests); a primitive then draws into its own group. */
+  readonly overlay?: SvgGroup
 }
 
 /** SVG group selection type alias used by the d3-svg primitive renderers. */

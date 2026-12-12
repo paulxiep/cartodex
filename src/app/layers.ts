@@ -27,6 +27,7 @@ import type { Taxonomy } from './taxonomy'
 import { unitsNamedBy } from './unit-values'
 import { bubbleUnits, cartogramUnits } from './unit-parts'
 import { cartogramWeights } from './cartogram'
+import { regionStyle } from './labels'
 import type { UnitParts } from './unit-parts'
 import { regionValues, loadPointsMerged, loadPairData, loadLinesData, loadLinesMerged, loadSurfaceData } from './data-loaders'
 import { isFine } from './tiers'
@@ -59,6 +60,8 @@ export interface LayerContext {
   /** set when a temporal geography's year axis failed this build: that geography's units (active or
    *  outline) are not requested, and every task drawing them rejects with `error`. */
   axisFailure?: { geo: GeographyId; error: Error }
+  /** name the units on the region layer (see `regionLabels`). */
+  labels?: boolean
 }
 
 // Flight-route density knob: keep only routes flown by at least this many airlines.
@@ -123,6 +126,7 @@ async function resolveRegion(
   area: Binding | undefined,
   units: () => Promise<FeatureCollection>,
   parts: UnitParts,
+  labels: boolean,
 ): Promise<ResolvedLayer | null> {
   if (!choro && !area) return null
   const features = await units()
@@ -155,7 +159,7 @@ async function resolveRegion(
     id: `region-${choro?.dataset ?? 'x'}-${area?.dataset ?? 'x'}`,
     primitive: 'region',
     features: area ? cartogramUnits(shown, parts) : shown,
-    style: { stroke: 'rgba(0,0,0,0.25)', strokeWidth: 0.4 },
+    style: regionStyle(labels, choro ? DATASETS[choro.dataset] : undefined),
     ...layer,
   }
 }
@@ -360,7 +364,7 @@ export async function buildLayers(
   }
   if (choro || area) {
     const region = [choro, area].filter((b): b is Binding => b != null).sort((a, b) => bindings.indexOf(a) - bindings.indexOf(b))
-    tasks.push(task(region, () => resolveRegion(choro, area, units, GEOGRAPHIES[ctx.geo].unitParts)))
+    tasks.push(task(region, () => resolveRegion(choro, area, units, GEOGRAPHIES[ctx.geo].unitParts, ctx.labels === true)))
   }
   // The reference outline: another geography's units, stroke-only, above the region and below the
   // overlays. Independent of the base toggle; credited after every binding, only when it drew.

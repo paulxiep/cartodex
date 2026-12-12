@@ -38,6 +38,8 @@ interface Composition {
   /** the geography and year the composition is drawn on (default: modern, no year). */
   geo?: GeographyId
   year?: number
+  /** name the region layer's units (the composer's labels toggle). */
+  labels?: boolean
   /** layer subsets timed separately (by layer id), for a per-layer repaint breakdown. */
   breakdown?: Record<string, readonly string[]>
 }
@@ -74,6 +76,36 @@ const COMPOSITIONS: Composition[] = [
       { channel: 'choropleth', dataset: 'polity' },
     ],
     breakdown: { land: ['base-land'], borders: ['base-borders'], region: ['region-polity-x'] },
+  },
+  // The same year with labels: the label placement runs in the region layer on every repaint.
+  {
+    id: 'polities-1936-labels',
+    geo: 'polities',
+    year: 1936,
+    labels: true,
+    bindings: [
+      { channel: 'base', dataset: 'land' },
+      { channel: 'choropleth', dataset: 'polity' },
+    ],
+    breakdown: { region: ['region-polity-x'] },
+  },
+  // A modern choropleth without and with labels (the region layer alone, timed apart).
+  {
+    id: 'gdp',
+    bindings: [
+      { channel: 'base', dataset: 'land' },
+      { channel: 'choropleth', dataset: 'gdp-per-capita' },
+    ],
+    breakdown: { region: ['region-gdp-per-capita-x'] },
+  },
+  {
+    id: 'gdp-labels',
+    labels: true,
+    bindings: [
+      { channel: 'base', dataset: 'land' },
+      { channel: 'choropleth', dataset: 'gdp-per-capita' },
+    ],
+    breakdown: { region: ['region-gdp-per-capita-x'] },
   },
 ]
 
@@ -203,7 +235,7 @@ function measureView(
 async function measureComposition(c: Composition): Promise<Record<string, ViewResult>> {
   log(`\n##### composition: ${c.id} #####`)
   const tb = performance.now()
-  const built = await Promise.all(TIERS.map((tier) => buildLayers(c.bindings, { tier, geo: c.geo ?? 'modern', year: c.year })))
+  const built = await Promise.all(TIERS.map((tier) => buildLayers(c.bindings, { tier, geo: c.geo ?? 'modern', year: c.year, labels: c.labels === true })))
   const byTier = new Map(TIERS.map((tier, i) => [tier, built[i]!]))
   for (const [tier, b] of byTier) {
     log(`built ${b.layers.length} layers at ${tier}; failed: ${b.failed.size ? [...b.failed].join(',') : 'none'}`)
@@ -217,7 +249,9 @@ async function measureComposition(c: Composition): Promise<Record<string, ViewRe
 async function main(): Promise<void> {
   try {
     const results: Record<string, Record<string, ViewResult>> = {}
-    for (const c of COMPOSITIONS) results[c.id] = await measureComposition(c)
+    // `?only=a,b` measures just those compositions.
+    const only = new URLSearchParams(location.search).get('only')?.split(',')
+    for (const c of COMPOSITIONS) if (!only || only.includes(c.id)) results[c.id] = await measureComposition(c)
     ;(window as unknown as { __bench: unknown }).__bench = results // structured readout for a driver
     log('\ndone.')
   } catch (e) {

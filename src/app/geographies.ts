@@ -57,9 +57,11 @@ export type UnitLoaderId = 'natural-earth-countries' | 'cliopatria-polities'
 export type UnitField = 'color' | 'groupColor' | 'area'
 
 /** Text fields a geography's resolved units can carry, which a region dataset may show as each
- *  unit's name in its tooltip instead of `name` (`unitName`). `compositeName` names the unit within
- *  the composite it belonged to ("Holy Roman Empire (Kingdom of Bohemia)"). */
-export type UnitNameField = 'compositeName'
+ *  unit's name in its tooltip instead of `name` (`unitName`), or label units by (`labelBy`).
+ *  `compositeName` names the unit within the composite it belonged to ("Holy Roman Empire (Kingdom
+ *  of Bohemia)"); `compositeGroup` names the composite alone ("Holy Roman Empire"), or the unit when
+ *  it belonged to none. */
+export type UnitNameField = 'compositeName' | 'compositeGroup'
 
 /** A credit link's target meaning "this row's own entry on the sources page" (credits.ts resolves it
  *  to the row's ledger anchor), so a row can link its "modified" to the changes it ships. */
@@ -147,7 +149,7 @@ export const GEOGRAPHIES: Record<GeographyId, Geography> = {
     loader: 'cliopatria-polities',
     tiered: false,
     unitFields: ['color', 'groupColor', 'area'],
-    unitNames: ['compositeName'],
+    unitNames: ['compositeName', 'compositeGroup'],
     // A colonial empire's record spans continents (the British Colonial Empire in 1900: 89 parts):
     // its whole centroid lies at sea, thousands of km from its land; 1,948 of 11,504 records have
     // their centroid outside the polity.

@@ -26,6 +26,8 @@ export interface PolityUnitProps extends Record<UnitField, number>, Record<UnitN
   groupColor: number
   /** the unit named within its group, `compositeName(...)` */
   compositeName: string
+  /** the group's own name, or the unit's without a group, `compositeGroup(...)` */
+  compositeGroup: string
   /** the source's area in km² for this record */
   area: number
   /** the outermost composite group at the record's start, an index into the index's `groups` */
@@ -87,9 +89,14 @@ export function checkIndex(raw: unknown): PolitiesIndex {
  * unit's name alone.
  */
 export function compositeName(unit: string, group: string | undefined): string {
-  if (group === undefined) return unit
-  const g = /^\((.*)\)$/.exec(group)?.[1] ?? group
+  const g = compositeGroup(unit, group)
   return g === unit ? unit : `${g} (${unit})`
+}
+
+/** The composite a unit belonged to, by its name without the source's parentheses (`Holy Roman
+ *  Empire`); the unit's own name when it belonged to none. Units sharing it share one label. */
+export function compositeGroup(unit: string, group: string | undefined): string {
+  return group === undefined ? unit : (/^\((.*)\)$/.exec(group)?.[1] ?? group)
 }
 
 /**
@@ -124,6 +131,7 @@ export function decodeChunk(index: PolitiesIndex, ref: Pick<PolitiesChunkRef, 'f
         color,
         groupColor: group ? group[1] : color,
         compositeName: compositeName(name, group?.[0]),
+        compositeGroup: compositeGroup(name, group?.[0]),
         area: r.a,
         ...(r.g !== undefined ? { group: r.g } : {}),
         from: r.f,

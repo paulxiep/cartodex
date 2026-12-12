@@ -63,6 +63,8 @@ export function parseHash(hash: string, fallback: State): State {
   const outlineRaw = params.get('outline')
   const outline = outlineRaw != null && isGeographyId(outlineRaw) && outlineRaw !== geo ? outlineRaw : undefined
   const year = yearActive({ geo, outline }) ? parseYear(params.get('year')) : undefined
+  // Labels: `labels=1` turns them on; any other value, or none, is off.
+  const labels = params.get('labels') === '1'
 
   const monthRaw = Number(params.get('month'))
   const month = Number.isInteger(monthRaw) && monthRaw >= 1 && monthRaw <= 12 ? monthRaw : fallback.month
@@ -86,7 +88,7 @@ export function parseHash(hash: string, fallback: State): State {
     }
   }
 
-  if (!bindings.length && geo === DEFAULT_GEOGRAPHY && outline === undefined) return fallback
+  if (!bindings.length && geo === DEFAULT_GEOGRAPHY && outline === undefined && !labels) return fallback
   return {
     view,
     geo,
@@ -94,6 +96,7 @@ export function parseHash(hash: string, fallback: State): State {
     month,
     ...(year !== undefined ? { year } : {}),
     ...(outline !== undefined ? { outline } : {}),
+    ...(labels ? { labels: true as const } : {}),
   }
 }
 

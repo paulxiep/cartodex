@@ -39,6 +39,7 @@ export type {
   View,
   Projector,
   LayerStyle,
+  LabelStyle,
   ResolvedLayer,
   RenderContext,
   PrimitiveRenderer,

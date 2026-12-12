@@ -97,7 +97,7 @@ describe('resolver', () => {
       type: 'Feature',
       id: name,
       geometry,
-      properties: { name, color: 0, groupColor: 0, compositeName: name, area: 1, from, to, basis: 'control' },
+      properties: { name, color: 0, groupColor: 0, compositeName: name, compositeGroup: name, area: 1, from, to, basis: 'control' },
     })
     const chunk: DecodedChunk = { from: -10, to: 10, features: [f('bce', -10, 0), f('ce', 1, 10), f('only-zero-start', 0, 0)] }
     const ids = (y: number): string[] => names(resolveUnits(chunk, y, 'control'))
@@ -112,9 +112,9 @@ describe('resolver', () => {
       from: 1,
       to: 9,
       features: [
-        { type: 'Feature', id: 'a', geometry, properties: { name: 'a', color: 1, groupColor: 1, compositeName: 'a', area: 1, from: 1, to: 9, basis: 'control' } },
-        { type: 'Feature', id: 'a', geometry, properties: { name: 'a', color: 2, groupColor: 2, compositeName: 'a', area: 2, from: 1, to: 9, basis: 'control' } },
-        { type: 'Feature', id: 'b', geometry, properties: { name: 'b', color: 3, groupColor: 3, compositeName: 'b', area: 3, from: 1, to: 9, basis: 'claim' } },
+        { type: 'Feature', id: 'a', geometry, properties: { name: 'a', color: 1, groupColor: 1, compositeName: 'a', compositeGroup: 'a', area: 1, from: 1, to: 9, basis: 'control' } },
+        { type: 'Feature', id: 'a', geometry, properties: { name: 'a', color: 2, groupColor: 2, compositeName: 'a', compositeGroup: 'a', area: 2, from: 1, to: 9, basis: 'control' } },
+        { type: 'Feature', id: 'b', geometry, properties: { name: 'b', color: 3, groupColor: 3, compositeName: 'b', compositeGroup: 'b', area: 3, from: 1, to: 9, basis: 'claim' } },
       ],
     }
     const fc = resolveUnits(chunk, 5, 'control')

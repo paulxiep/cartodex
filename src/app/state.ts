@@ -1,6 +1,6 @@
 // Composer state and its URL-hash encoding. State is the active view, the geography the map is drawn
 // on, and a set of channel bindings; `toHash` encodes it as
-// `#view=<id>&<channel>=<dataset>[:<scale>][,<dataset2>…][&month=<m>][&geo=<id>][&outline=<id>][&year=<y>]`
+// `#view=<id>&<channel>=<dataset>[:<scale>][,<dataset2>…][&month=<m>][&geo=<id>][&outline=<id>][&year=<y>][&labels=1]`
 // so any map is shareable/deep-linkable. This module is deliberately engine/d3-free (it imports only
 // the pure registries), so the gallery - which reaches it via presets → presetHash → toHash - stays
 // engine-free. The inverse, parseHash, lives in hash.ts (also pure, so the Node tests reach it).
@@ -29,6 +29,8 @@ export interface State {
   year?: number
   /** a second geography drawn as a stroke-only reference outline; never equal to `geo`. */
   outline?: GeographyId
+  /** name the units on the region layer (choropleth or cartogram); absent is off. */
+  labels?: true
 }
 
 /** Default month when neither the hash nor a preset pins one: the current calendar month, so a
@@ -70,5 +72,6 @@ export function toHash(state: State): string {
   if (state.geo !== DEFAULT_GEOGRAPHY) parts.push(`geo=${state.geo}`)
   if (state.outline !== undefined) parts.push(`outline=${state.outline}`)
   if (state.year !== undefined && yearActive(state)) parts.push(`year=${state.year}`)
+  if (state.labels) parts.push('labels=1')
   return `#${parts.join('&')}`
 }

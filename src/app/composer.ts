@@ -34,7 +34,7 @@ import type { Dataset } from './catalog'
 import { SOURCES_PAGE } from './ledger'
 import { noteHtml } from './notes'
 import { PRESETS } from './presets'
-import { landedState, withBase, withGeography, withMulti, withOutline, withSingle } from './state-edits'
+import { landedState, withBase, withGeography, withLabels, withMulti, withOutline, withSingle } from './state-edits'
 import { toHash, defaultMonth, yearGeography } from './state'
 import type { Binding, State } from './state'
 import { VERSION } from './version'
@@ -178,6 +178,10 @@ export async function mountComposer(root: HTMLElement): Promise<void> {
       <section><h2>View</h2><div class="views" id="views"></div></section>
       <section><h2>Channels</h2><div class="channels" id="channels">
         ${CHANNEL_LIST.map(channelSlotHtml).join('')}
+        <div class="channel-slot labels-slot">
+          <label class="channel-row"><input type="checkbox" id="labels" /> <span>Labels</span></label>
+          <p id="labels-note" class="note" hidden>Labels name the units of the choropleth or the cartogram; choose one to see them.</p>
+        </div>
       </div></section>
     </aside>
     <main class="stage">
@@ -214,6 +218,8 @@ export async function mountComposer(root: HTMLElement): Promise<void> {
   const monthEl = root.querySelector<HTMLDivElement>('#month-control')!
   const monthSel = monthEl.querySelector<HTMLSelectElement>('select[data-role="month"]')!
   const geoSel = root.querySelector<HTMLSelectElement>('#geo')!
+  const labelsInput = root.querySelector<HTMLInputElement>('#labels')!
+  const labelsNote = root.querySelector<HTMLParagraphElement>('#labels-note')!
   const geoNoteEl = root.querySelector<HTMLDivElement>('#geo-note')!
   const outlineSlot = root.querySelector<HTMLDivElement>('#outline-slot')!
   const outlineSel = root.querySelector<HTMLSelectElement>('#outline')!
@@ -282,6 +288,8 @@ export async function mountComposer(root: HTMLElement): Promise<void> {
   geoSel.addEventListener('change', () => {
     if (isGeographyId(geoSel.value)) setGeography(geoSel.value)
   })
+  // Unit labels: one toggle for either geography; they draw on the region layer.
+  labelsInput.addEventListener('change', () => edit(withLabels(state, labelsInput.checked)))
   // Reference outline: another geography's units, stroke-only over the map ('' is none).
   outlineSel.addEventListener('change', () => {
     setOutline(isGeographyId(outlineSel.value) ? outlineSel.value : undefined)
@@ -432,6 +440,7 @@ export async function mountComposer(root: HTMLElement): Promise<void> {
       month: resolved.month,
       year: resolved.year,
       ...(resolved.outline !== undefined ? { outline: resolved.outline } : {}),
+      ...(resolved.labels ? { labels: true } : {}),
       ...(axisError && axisGeo ? { axisFailure: { geo: axisGeo, error: axisError } } : {}),
     })
     if (token !== applyToken) return // a newer request superseded this one
@@ -475,6 +484,9 @@ export async function mountComposer(root: HTMLElement): Promise<void> {
       opt.hidden = own
     })
     outlineSel.value = state.outline ?? ''
+    labelsInput.checked = state.labels === true
+    // On, but nothing for them to name: say what they need (the toggle is kept, as in the hash).
+    labelsNote.hidden = !(state.labels && !renderable().some((b) => b.channel === 'choropleth' || b.channel === 'area'))
     outlineSlot.classList.toggle('unavailable', state.outline !== undefined && unavailable.has('outline'))
     viewsEl.querySelectorAll<HTMLButtonElement>('.view-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset['view'] === state.view)

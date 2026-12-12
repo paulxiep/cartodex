@@ -124,6 +124,7 @@ type Sourced =
        *  region datasets only. */
       units?: GeographyId
       unitName?: never
+      labelBy?: never
     }
   | {
       kind: 'region'
@@ -132,6 +133,9 @@ type Sourced =
       /** a text field of the units shown as each unit's name in this dataset's tooltip (the composite
        *  view names a unit within its group); default the unit's own name. */
       unitName?: UnitNameField
+      /** a text field of the units that labels them on the map (style.labels): units sharing its
+       *  value get one label between them (one name per composite); default each unit by its name. */
+      labelBy?: UnitNameField
     }
 
 interface DatasetBase {
@@ -583,6 +587,8 @@ export const DATASETS: Record<string, Dataset> = {
     units: 'polities',
     source: { mode: 'unit', field: 'groupColor' },
     unitName: 'compositeName',
+    // Labels name the composite once (one "Holy Roman Empire" over all its members), not each member.
+    labelBy: 'compositeGroup',
     provider: GEOGRAPHIES.polities.provider,
     license: GEOGRAPHIES.polities.license,
     attribution: GEOGRAPHIES.polities.attribution,

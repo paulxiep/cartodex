@@ -7,8 +7,10 @@
 // properties unchanged, so values still join and tooltips still name the unit): a bubble at a point
 // inside the unit, a cartogram one feature per part. Pure, so the Node tests run it.
 
-import { geoArea, geoBounds, geoCentroid, geoContains } from 'd3-geo'
+import { geoArea, geoCentroid, geoContains, geoInterpolate } from 'd3-geo'
 import type { Feature, FeatureCollection, MultiPolygon, Point, Polygon, Position } from 'geojson'
+import { locateInterior } from '../engine/lib/interior'
+import type { InteriorStage } from '../engine/lib/interior'
 
 /** `whole`: the units are drawn and sized as they are; `scattered`: a unit's parts may lie oceans
  *  apart, so its bubble sits inside its largest part (`bubbleAnchor`) and the cartogram scales each
@@ -27,79 +29,67 @@ function partsOf(f: Feature): Polygon[] {
   return []
 }
 
-/** The inside spans of a polygon along the parallel at `lat`, widest first: every ring (holes
- *  included) crossed with the line, pairs of sorted crossings taken even-odd, so a span never lies
- *  in a hole. An edge counts when one end is at or below `lat` and the other above (half-open), so a
- *  vertex on the line is crossed once. Planar in lon/lat; the caller checks the result on the sphere. */
-function spansAt(part: Polygon, lat: number): [number, number][] {
-  const xs: number[] = []
-  for (const ring of part.coordinates) {
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-      const [x1, y1] = ring[j] as [number, number]
-      const [x2, y2] = ring[i] as [number, number]
-      if (y1 <= lat !== y2 <= lat) xs.push(x1 + ((lat - y1) / (y2 - y1)) * (x2 - x1))
-    }
-  }
-  xs.sort((a, b) => a - b)
-  const spans: [number, number][] = []
-  for (let i = 0; i + 1 < xs.length; i += 2) spans.push([xs[i]!, xs[i + 1]!])
-  return spans.sort((a, b) => b[1] - b[0] - (a[1] - a[0]))
+/** A polygon read as its smaller side: d3 takes a ring's winding to say which side is inside, so a
+ *  ring wound the other way means the rest of the globe. No polity covers a hemisphere, so a part
+ *  whose area exceeds one is reversed (every ring) before it is tested. */
+function smallerSide(part: Polygon): Polygon {
+  return geoArea(part) > 2 * Math.PI ? { type: 'Polygon', coordinates: part.coordinates.map((r) => [...r].reverse()) } : part
 }
 
-// Parallels tried after the centroid's, as fractions of the part's latitude extent: the middle,
-// then fixed offsets either side of it.
-const SCAN_FRACTIONS = [0.5, 0.25, 0.75, 0.375, 0.625, 0.125, 0.875, 0.0625, 0.9375]
+/** Which stage found a part's anchor (see engine lib/interior.ts), for the sweep and the tests. */
+export function locateAnchor(part: Polygon): { point: Position; stage: InteriorStage } | undefined {
+  const inside = smallerSide(part)
+  return locateInterior(inside.coordinates, {
+    contains: (p) => geoContains(inside, p),
+    centre: geoCentroid(inside),
+    // Edges as d3 draws them: great-circle arcs.
+    along: (a, b, t) => geoInterpolate(a, b)(t),
+  })
+}
 
 /**
- * A point inside `part` and outside every hole, deterministic for the part: its spherical centroid
- * when that lies inside, else the midpoint of the widest inside span along the centroid's parallel,
- * then along fixed parallels across its extent, the first that `geoContains` accepts. The centroid
- * (outside) only when no candidate is accepted, which a non-degenerate part does not reach.
+ * A point inside `part` and outside every hole, as d3 reads and draws it (great-circle edges), and
+ * deterministic for the part: its spherical centroid when inside, else a scan or edge candidate
+ * (engine lib/interior.ts); every point returned is accepted by `geoContains`. Undefined when none
+ * is (a degenerate ring): the caller draws no mark.
  */
-export function interiorPoint(part: Polygon): Position {
-  const c = geoCentroid(part)
-  if (geoContains(part, c)) return c
-  const [[, s], [, n]] = geoBounds(part)
-  for (const lat of [c[1], ...SCAN_FRACTIONS.map((t) => s + t * (n - s))]) {
-    for (const [a, b] of spansAt(part, lat)) {
-      const p: [number, number] = [(a + b) / 2, lat]
-      if (geoContains(part, p)) return p
-    }
-  }
-  return c
+export function interiorPoint(part: Polygon): Position | undefined {
+  return locateAnchor(part)?.point
 }
 
-/** The largest polygon of a unit by area on the sphere (the first on a tie). */
+/** The largest polygon of a unit by area on the sphere, either winding (the first on a tie). */
 function largestPart(parts: readonly Polygon[]): Polygon | undefined {
   let best: Polygon | undefined
   let bestArea = -1
   for (const part of parts) {
-    const a = geoArea(part)
+    const raw = geoArea(part)
+    const a = raw > 2 * Math.PI ? 4 * Math.PI - raw : raw
     if (a > bestArea) [best, bestArea] = [part, a]
   }
   return best
 }
 
-/** Where a scattered unit's bubble sits: a point inside its largest part (`interiorPoint`). */
+/** Where a scattered unit's bubble sits: a point inside its largest part (`interiorPoint`), or
+ *  undefined when that part has no interior. */
 export function bubbleAnchor(f: Feature): Position | undefined {
   const part = largestPart(partsOf(f))
   return part && interiorPoint(part)
 }
 
 // One result per source feature, so a scrub within a resident chunk returns the same objects (the
-// engine's per-feature bounds cache stays warm) and they are dropped with the chunk.
-const anchored = new WeakMap<Feature, Feature>()
+// engine's per-feature bounds cache stays warm) and they are dropped with the chunk. `null`: no anchor.
+const anchored = new WeakMap<Feature, Feature | null>()
 const split = new WeakMap<Feature, Feature[]>()
 
 // The engine places a bubble at its feature's geoCentroid, which for a Point is the point itself,
-// and culls it by the point's bounds, so a Point copy at the anchor places it exactly.
-function atAnchor(f: Feature): Feature {
+// and culls it by the point's bounds, so a Point copy at the anchor places it exactly. A unit with no
+// anchor gets no bubble (null), never one placed outside it.
+function atAnchor(f: Feature): Feature | null {
   let copy = anchored.get(f)
-  if (!copy) {
+  if (copy === undefined) {
     const at = bubbleAnchor(f)
-    if (!at) return f
-    const geometry: Point = { type: 'Point', coordinates: at }
-    anchored.set(f, (copy = { ...f, geometry }))
+    const geometry: Point | undefined = at && { type: 'Point', coordinates: at }
+    anchored.set(f, (copy = geometry ? { ...f, geometry } : null))
   }
   return copy
 }
@@ -113,7 +103,7 @@ function intoParts(f: Feature): Feature[] {
 
 const BUBBLES: Record<UnitParts, (units: FeatureCollection) => FeatureCollection> = {
   whole: (units) => units,
-  scattered: (units) => ({ ...units, features: units.features.map(atAnchor) }),
+  scattered: (units) => ({ ...units, features: units.features.map(atAnchor).filter((f): f is Feature => f !== null) }),
 }
 
 const CARTOGRAM: Record<UnitParts, (units: FeatureCollection) => FeatureCollection> = {

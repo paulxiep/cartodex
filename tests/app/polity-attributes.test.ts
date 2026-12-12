@@ -19,12 +19,12 @@ import type { PolitiesChunk } from '../../src/app/polities-format'
 import { scaleSpecFor } from '../../src/app/scale-policy'
 import type { State } from '../../src/app/state'
 import { unitFieldValues, unitsNamedBy } from '../../src/app/unit-values'
-import { bubbleAnchor, bubbleUnits, cartogramUnits, interiorPoint } from '../../src/app/unit-parts'
+import { bubbleAnchor, bubbleUnits, cartogramUnits, interiorPoint, locateAnchor } from '../../src/app/unit-parts'
 import { cartogramWeights } from '../../src/app/cartogram'
 import { areaScales } from '../../src/engine/lib/cartogram'
 import { readValue } from '../../src/engine/primitives/region'
 import type { ResolvedLayer } from '../../src/engine/types'
-import { geoCentroid, geoContains, geoEqualEarth, geoPath } from 'd3-geo'
+import { geoArea, geoCentroid, geoContains, geoEqualEarth, geoPath } from 'd3-geo'
 import { quantile } from 'd3-array'
 import { CHANNELS } from '../../src/engine/channels'
 
@@ -276,5 +276,80 @@ describe('the source-area cartogram (density)', () => {
     const plain = areaScales({ values, domain: [0, 1] })!
     const sorted = [...values.values()].sort((a, b) => a - b)
     assert.equal(plain('Kingdom of Bohemia'), Math.min(2.5, Math.sqrt(155891.69495259706 / quantile(sorted, 0.9)!)))
+  })
+})
+
+describe('bubble anchors are always verified (thin, sliver, degenerate, random)', () => {
+  const G = 360 / 1e5 // the producer's grid
+  const snap = (v: number) => Math.round(v / G) * G
+  const reversed = (p: Polygon): Polygon => ({ type: 'Polygon', coordinates: p.coordinates.map((r) => [...r].reverse()) })
+  const s = snap(55.4)
+  const n = snap(55.43)
+  const t = 2 * G
+  // The reviewer's thin case near 55.4° N: a 20° bar 0.03° tall with four vertices (its long edges are
+  // great circles, which d3 draws bowed north to 55.84° N, so its centroid at 55.82° N is inside),
+  // and a thin chevron whose centroid lies in its notch (the old unchecked fall-through: 55.54° N).
+  const bar: Polygon = { type: 'Polygon', coordinates: [[[10, s], [10, n], [30, n], [30, s], [10, s]]] }
+  const chevron: Polygon = {
+    type: 'Polygon',
+    coordinates: [([[10, n], [20, s], [30, n], [30 - t, n], [20, s + t], [10 + t, n], [10, n]] as number[][]).map(([x, y]) => [snap(x!), snap(y!)]).reverse()],
+  }
+
+  for (const [name, p] of [['thin bar', bar], ['thin chevron', chevron]] as const) {
+    it(`${name}: inside as drawn, either winding`, () => {
+      for (const q of [p, reversed(p)]) {
+        const at = interiorPoint(q) as [number, number]
+        assert.ok(geoContains(p, at), `${name}: ${at}`)
+      }
+    })
+  }
+
+  it('the chevron, whose centroid is outside, is found by the scan (not the centroid)', () => {
+    assert.equal(geoContains(chevron, geoCentroid(chevron)), false)
+    assert.equal(locateAnchor(chevron)!.stage, 'scan')
+  })
+
+  it('a one-cell-wide diagonal sliver gets a point inside it', () => {
+    const sliver: Polygon = { type: 'Polygon', coordinates: [[[0, 0], [snap(10), snap(10)], [snap(10) + G, snap(10)], [G, 0], [0, 0]]] }
+    for (const q of [sliver, reversed(sliver)]) {
+      const at = interiorPoint(q) as [number, number]
+      assert.ok(geoContains(geoArea(sliver) > 2 * Math.PI ? reversed(sliver) : sliver, at))
+    }
+  })
+
+  it('a degenerate ring gives no anchor, and the unit gets no bubble', () => {
+    // On one great circle (a meridian): no interior on the sphere. (Lon/lat-collinear points off a great
+    // circle do enclose a sliver on the sphere, which d3 draws.)
+    const flat: Polygon = { type: 'Polygon', coordinates: [[[0, 0], [0, 1], [0, 2], [0, 0]]] }
+    assert.equal(interiorPoint(flat), undefined)
+    const f: Feature = { type: 'Feature', id: 'flat', properties: { name: 'flat' }, geometry: flat }
+    assert.equal(bubbleAnchor(f), undefined)
+    assert.deepEqual(bubbleUnits({ type: 'FeatureCollection', features: [f] }, 'scattered').features, [])
+  })
+
+  it('random grid polygons (seeded): every anchor is inside, either winding', () => {
+    let seed = 0x5eed
+    const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32)
+    for (let i = 0; i < 300; i++) {
+      const [cx, cy] = [snap(rnd() * 340 - 170), snap(rnd() * 140 - 70)]
+      const k = 3 + Math.floor(rnd() * 25)
+      const thin = rnd() < 0.3
+      const ring: number[][] = []
+      for (let j = 0; j < k; j++) {
+        const a = (2 * Math.PI * (j + rnd() * 0.8)) / k
+        const r = (thin ? 0.02 + rnd() * 0.05 : 0.05 + rnd() * 3) * (thin && j % 2 ? 40 : 1)
+        const p = [snap(cx + r * Math.cos(a)), snap(cy + r * Math.sin(a))]
+        if (!ring.length || p[0] !== ring.at(-1)![0] || p[1] !== ring.at(-1)![1]) ring.push(p)
+      }
+      ring.reverse() // clockwise in lon/lat: d3's winding
+      ring.push(ring[0]!)
+      const p: Polygon = { type: 'Polygon', coordinates: [ring] }
+      if (ring.length < 4 || geoArea(p) > 2 * Math.PI) continue
+      for (const q of [p, reversed(p)]) {
+        const at = interiorPoint(q)
+        assert.ok(at, `polygon ${i} has an anchor`)
+        assert.ok(geoContains(p, at as [number, number]), `polygon ${i}: ${at}`)
+      }
+    }
   })
 })

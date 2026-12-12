@@ -34,6 +34,16 @@ export function withOutline(s: State, outline: GeographyId | undefined): State {
   return next
 }
 
+/** Turn the unit labels on or off (they draw on the region layer, so with no choropleth or area
+ *  binding they are kept but draw nothing). */
+export function withLabels(s: State, on: boolean): State {
+  if (on === (s.labels === true)) return s
+  const next: State = { ...s }
+  if (on) next.labels = true
+  else delete next.labels
+  return next
+}
+
 /** Turn the structural base on (first in insertion order, as before) or off. */
 export function withBase(s: State, on: boolean): State {
   const others = othersOf(s, 'base')
