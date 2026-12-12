@@ -6,13 +6,13 @@
 // primitive is ignorant of "cartogram mode": it only sees optional `values`+`scale` (fill)
 // and optional `area` (transform); the app decides which bindings are present.
 
-import { quantile } from 'd3-array'
 import type { Feature } from 'geojson'
 import type { GeoPath } from 'd3-geo'
 import type { PrimitiveRenderer, ResolvedLayer, RenderContext, SvgGroup } from '../types'
 import { resolveColorScale, valueOf } from '../lib/scales'
 import type { ResolvedScale } from '../lib/scales'
 import { showTooltip, hideTooltip } from '../lib/tooltip'
+import { areaScales } from '../lib/cartogram'
 
 const NO_DATA = '#222831'
 
@@ -20,12 +20,13 @@ const NO_DATA = '#222831'
  *  number until it is formatted: a colour value is the scale's to format (a class code reads as
  *  its class label), while an area value is always a magnitude, so an area of 7 must never be
  *  passed to a categorical scale's `label` and read as class 7. */
-interface TooltipValue {
+export interface TooltipValue {
   source: 'color' | 'area'
   value: number
 }
 
-function readValue(layer: ResolvedLayer, f: Feature): TooltipValue | undefined {
+/** Exported for tests: the area value shown is the dataset's (`area.values`), never its weight. */
+export function readValue(layer: ResolvedLayer, f: Feature): TooltipValue | undefined {
   const v = valueOf(layer, f)
   if (v != null) return { source: 'color', value: v }
   const a = layer.area && f.id != null ? layer.area.values.get(f.id) : undefined
@@ -58,26 +59,18 @@ function fillFn(layer: ResolvedLayer, scale: ResolvedScale | undefined): (f: Fea
   }
 }
 
-// Cartogram transform per feature: scale in place around the (screen-space) centroid so encoded
-// area tracks value. Normalizing by the raw max makes a single extreme region (e.g. a dense
-// city-state under population density) shrink everyone else to a dot, so instead the reference is
-// a robust high quantile (p90) - typical regions land near 1x - and the scale is clamped so
-// outliers cap out instead of dominating. Returns null for regions without an area value.
-const AREA_CLAMP = 2.5
-
+// Cartogram transform per feature: scale in place around the (screen-space) centroid by the
+// factor lib/cartogram.ts derives (p90 reference, clamped). Returns null for regions without an
+// area value.
 function areaTransform(
   layer: ResolvedLayer,
   path: GeoPath,
 ): ((f: Feature) => string | null) | null {
-  const area = layer.area
-  if (!area) return null
-  const positives = [...area.values.values()].filter((v) => v > 0).sort((a, b) => a - b)
-  const ref = quantile(positives, 0.9)
-  if (!ref || !(ref > 0)) return null
+  const scaleOf = areaScales(layer.area)
+  if (!scaleOf) return null
   return (f) => {
-    const v = f.id == null ? undefined : area.values.get(f.id)
-    if (v == null) return null
-    const k = Math.min(AREA_CLAMP, Math.sqrt(Math.max(v, 0) / ref))
+    const k = f.id == null ? undefined : scaleOf(f.id)
+    if (k == null) return null
     const [cx, cy] = path.centroid(f)
     if (!Number.isFinite(cx) || !Number.isFinite(cy)) return null
     return `translate(${cx},${cy}) scale(${k}) translate(${-cx},${-cy})`

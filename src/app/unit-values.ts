@@ -2,8 +2,8 @@
 // fetch, no import.meta), so the Node tests exercise the reader the layers use.
 
 import { extent } from 'd3-array'
-import type { FeatureCollection } from 'geojson'
-import type { UnitField } from './geographies'
+import type { Feature, FeatureCollection } from 'geojson'
+import type { UnitField, UnitNameField } from './geographies'
 
 export interface UnitValues {
   /** keyed by the unit's feature id: the same ids the region layer joins on */
@@ -22,4 +22,24 @@ export function unitFieldValues(units: FeatureCollection, field: UnitField): Uni
   }
   const [lo, hi] = extent(values.values())
   return { values, domain: [lo ?? 0, hi ?? 1] }
+}
+
+// Renamed copies, one per source feature and field, so a scrub within a resident chunk returns the
+// same objects (the renderer's per-feature caches stay warm) and they are dropped with the chunk.
+const renamed = new Map<UnitNameField, WeakMap<Feature, Feature>>()
+
+/** The units with each one's tooltip `name` taken from `field` (a unit's name within its composite);
+ *  ids, geometry and every other property are unchanged, so values still join by id. A unit without
+ *  that text, or whose text is its name already, is returned as is. */
+export function unitsNamedBy(units: FeatureCollection, field: UnitNameField): FeatureCollection {
+  let cache = renamed.get(field)
+  if (!cache) renamed.set(field, (cache = new WeakMap()))
+  const features = units.features.map((f) => {
+    const text: unknown = f.properties?.[field]
+    if (typeof text !== 'string' || text === f.properties?.['name']) return f
+    let copy = cache.get(f)
+    if (!copy) cache.set(f, (copy = { ...f, properties: { ...f.properties, name: text } }))
+    return copy
+  })
+  return { ...units, features }
 }

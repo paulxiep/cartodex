@@ -10,17 +10,22 @@
 import { feature } from 'topojson-client'
 import type { GeometryCollection, Topology } from 'topojson-specification'
 import type { Feature, FeatureCollection, MultiPolygon } from 'geojson'
-import type { Basis, UnitField } from './geographies'
+import type { Basis, UnitField, UnitNameField } from './geographies'
 import { POLITIES_FORMAT, POLITIES_OBJECT, POLITY_PALETTE_SIZE, recordActive } from './polities-format'
 import type { PolitiesChunk, PolitiesChunkRef, PolitiesIndex, PolityRecordProps } from './polities-format'
 
 /** A resolved unit's properties: everything the catalog reads at the record's year. The numeric
  *  `UnitField`s are what a `{ mode: 'unit', field }` dataset can take its values from. */
-export interface PolityUnitProps extends Record<UnitField, number> {
+export interface PolityUnitProps extends Record<UnitField, number>, Record<UnitNameField, string> {
   /** the unit's name, which is its id (tooltips read `name`) */
   name: string
   /** identity colour: an index into the app's polity palette */
   color: number
+  /** composite identity colour: the record's group's colour, or the unit's own when it has no group
+   *  (the producer coloured groups and ungrouped units on one graph, so the two mix) */
+  groupColor: number
+  /** the unit named within its group, `compositeName(...)` */
+  compositeName: string
   /** the source's area in km² for this record */
   area: number
   /** the outermost composite group at the record's start, an index into the index's `groups` */
@@ -76,6 +81,18 @@ export function checkIndex(raw: unknown): PolitiesIndex {
 }
 
 /**
+ * A unit named within its composite: `Holy Roman Empire (Kingdom of Bohemia)`. The source writes
+ * composite names in parentheses, `(Holy Roman Empire)`; one pair is dropped. A unit with no group,
+ * or whose group carries its own name (`(Kingdom of Poland)` over Kingdom of Poland), reads as the
+ * unit's name alone.
+ */
+export function compositeName(unit: string, group: string | undefined): string {
+  if (group === undefined) return unit
+  const g = /^\((.*)\)$/.exec(group)?.[1] ?? group
+  return g === unit ? unit : `${g} (${unit})`
+}
+
+/**
  * Decode one chunk into unit features. Each record becomes a feature whose `id` is its unit's name
  * and whose properties carry the colour, area, group, span and basis. A record naming a unit the
  * index lacks means the chunk and index disagree: that throws (the chunk fails as a whole) rather
@@ -94,11 +111,25 @@ export function decodeChunk(index: PolitiesIndex, ref: Pick<PolitiesChunkRef, 'f
     const basis = index.bases[r.b ?? 0]
     if (basis === undefined) throw new Error(`polities chunk ${ref.from}..${ref.to}: record basis ${String(r.b)} is not in the index`)
     const [name, color] = unit
+    // The record's group is the producer's choice (the outermost composite at the record's start
+    // year, G4); it is read as shipped, never re-resolved here.
+    const group = r.g !== undefined ? index.groups[r.g] : undefined
+    if (r.g !== undefined && !group) throw new Error(`polities chunk ${ref.from}..${ref.to}: record group ${r.g} is not in the index`)
     features.push({
       type: 'Feature',
       id: name,
       geometry: f.geometry,
-      properties: { name, color, area: r.a, ...(r.g !== undefined ? { group: r.g } : {}), from: r.f, to: r.t, basis },
+      properties: {
+        name,
+        color,
+        groupColor: group ? group[1] : color,
+        compositeName: compositeName(name, group?.[0]),
+        area: r.a,
+        ...(r.g !== undefined ? { group: r.g } : {}),
+        from: r.f,
+        to: r.t,
+        basis,
+      },
     })
   }
   return { from: ref.from, to: ref.to, features }

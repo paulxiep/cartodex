@@ -19,7 +19,7 @@ Land, borders and the units region datasets are drawn on.
 
 ## Datasets
 
-68 datasets across 10 domains.
+70 datasets across 10 domains.
 
 ### Demographics
 
@@ -138,6 +138,10 @@ Land, borders and the units region datasets are drawn on.
 | Dataset | Kind | Provider | Licence |
 |---|---|---|---|
 | Polities (identity colour) | `region` | Seshat Global History Databank, Cliopatria v0.2.2 (doi:10.5281/zenodo.24518977) | CC BY 4.0 |
+| Polities by composite (identity colour) | `region` | Seshat Global History Databank, Cliopatria v0.2.2 (doi:10.5281/zenodo.24518977) | CC BY 4.0 |
+| Polity area (km², source) | `region` | Seshat Global History Databank, Cliopatria v0.2.2 (doi:10.5281/zenodo.24518977) | CC BY 4.0 |
 
 - **Polities (identity colour).** Polities that coexist and share a border get different colours.
+- **Polities by composite (identity colour).** Each polity takes the colour of the outermost composite (an empire, a confederation) it belonged to when its record starts; polities outside any composite keep their own colour.
+- **Polity area (km², source).** The source’s area for the whole record in km², not the area of the polygon as drawn here; it changes from one record of a polity to the next.
 

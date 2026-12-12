@@ -8,6 +8,8 @@
 // The registry is open: another geography (historical polities, a fictional world) is a new row
 // plus a provider, not a refactor of the callers.
 
+import type { UnitParts } from './unit-parts'
+
 /** A registered geography: modern countries, and historical polities resolved at a year. */
 export type GeographyId = 'modern' | 'polities'
 
@@ -52,7 +54,12 @@ export type UnitLoaderId = 'natural-earth-countries' | 'cliopatria-polities'
 /** Numeric fields a geography's resolved units can carry in `properties`, which a region dataset
  *  may read as its values (`{ mode: 'unit', field }`). `color` is a build-time identity palette
  *  index; `area` is the source's own area in km². */
-export type UnitField = 'color' | 'area'
+export type UnitField = 'color' | 'groupColor' | 'area'
+
+/** Text fields a geography's resolved units can carry, which a region dataset may show as each
+ *  unit's name in its tooltip instead of `name` (`unitName`). `compositeName` names the unit within
+ *  the composite it belonged to ("Holy Roman Empire (Kingdom of Bohemia)"). */
+export type UnitNameField = 'compositeName'
 
 /** A credit link's target meaning "this row's own entry on the sources page" (credits.ts resolves it
  *  to the row's ledger anchor), so a row can link its "modified" to the changes it ships. */
@@ -89,6 +96,11 @@ export interface Geography {
   tiered: boolean
   /** the numeric unit fields this geography's resolved units carry (see `UnitField`). */
   unitFields: readonly UnitField[]
+  /** the text unit fields they carry (see `UnitNameField`). */
+  unitNames: readonly UnitNameField[]
+  /** how the size channels treat a multipart unit (see `UnitParts`): `scattered` for units whose
+   *  parts can lie oceans apart, so a bubble lands on the unit and a cartogram keeps its parts in place. */
+  unitParts: UnitParts
   /** set when the units resolve at a year (the composer then shows and encodes a year). */
   temporal?: 'year'
   /** the border bases this geography offers; a `basis=` hash parameter is honoured only when there
@@ -110,6 +122,8 @@ export const GEOGRAPHIES: Record<GeographyId, Geography> = {
     loader: 'natural-earth-countries',
     tiered: true,
     unitFields: [],
+    unitNames: [],
+    unitParts: 'whole',
     bases: ['control'],
     defaultBasis: 'control',
   },
@@ -132,7 +146,12 @@ export const GEOGRAPHIES: Record<GeographyId, Geography> = {
     land: 'natural-earth',
     loader: 'cliopatria-polities',
     tiered: false,
-    unitFields: ['color', 'area'],
+    unitFields: ['color', 'groupColor', 'area'],
+    unitNames: ['compositeName'],
+    // A colonial empire's record spans continents (the British Colonial Empire in 1900: 89 parts):
+    // its whole centroid lies at sea, thousands of km from its land; 1,948 of 11,504 records have
+    // their centroid outside the polity.
+    unitParts: 'scattered',
     temporal: 'year',
     bases: ['control'],
     defaultBasis: 'control',

@@ -14,7 +14,8 @@
 import type { CategoricalClass, DatasetKind, DivergingRamp, OrderedScaleType, RampRef } from '../engine/model'
 import type { Taxonomy } from './taxonomy'
 import { GEOGRAPHIES } from './geographies'
-import type { CreditLinks, GeographyId, UnitField } from './geographies'
+import type { CreditLinks, GeographyId, UnitField, UnitNameField } from './geographies'
+import type { CartogramMode } from './cartogram'
 import { KOPPEN_CLASSES } from './koppen-classes'
 import { POLITY_PALETTE_SIZE } from './polities-format'
 
@@ -122,8 +123,16 @@ type Sourced =
        *  numeric countries). A region dataset binds only while its geography is active. Read for
        *  region datasets only. */
       units?: GeographyId
+      unitName?: never
     }
-  | { kind: 'region'; source: UnitSource; units: GeographyId }
+  | {
+      kind: 'region'
+      source: UnitSource
+      units: GeographyId
+      /** a text field of the units shown as each unit's name in this dataset's tooltip (the composite
+       *  view names a unit within its group); default the unit's own name. */
+      unitName?: UnitNameField
+    }
 
 interface DatasetBase {
   id: string
@@ -153,6 +162,9 @@ interface DatasetBase {
   hasFineTier?: boolean
   /** links inside `attribution` (see geographies.ts `CreditLinks`). */
   creditLinks?: CreditLinks
+  /** region: what the value means on the area (cartogram) channel (see `CartogramMode`); default
+   *  `magnitude`. `density` for a value that is itself an area. */
+  cartogram?: CartogramMode
   /** what a reader should know about this dataset specifically, in one sentence: shown under the
    *  dataset in the composer and generated into the ledger. How to read the units it is drawn on
    *  belongs to the geography's note. */
@@ -558,6 +570,44 @@ export const DATASETS: Record<string, Dataset> = {
     defaultScale: 'identity',
     palette: POLITY_PALETTE,
     note: 'Polities that coexist and share a border get different colours.',
+  },
+  // Composite identity (G4): each unit coloured as the outermost composite it belonged to at the start
+  // of its record (an empire, a confederation), the producer's choice, read as shipped; a unit in no
+  // composite keeps its own colour. Colour-only like `polity`. The tooltip names the unit within its
+  // composite. Relation rows (personal unions, vassalage) are not drawn or named (deferred).
+  'polity-composite': {
+    id: 'polity-composite',
+    label: 'Polities by composite (identity colour)',
+    kind: 'region',
+    domain: 'history',
+    units: 'polities',
+    source: { mode: 'unit', field: 'groupColor' },
+    unitName: 'compositeName',
+    provider: GEOGRAPHIES.polities.provider,
+    license: GEOGRAPHIES.polities.license,
+    attribution: GEOGRAPHIES.polities.attribution,
+    defaultScale: 'identity',
+    palette: POLITY_PALETTE,
+    note: 'Each polity takes the colour of the outermost composite (an empire, a confederation) it belonged to when its record starts; polities outside any composite keep their own colour.',
+  },
+  // Source area: each record's own km² figure (dated: it changes between records), bindable to every
+  // region channel. Heavy-tailed (city-states to empires), so quantile colour like `land-area`; size
+  // channels use their sqrt scale.
+  'polity-area': {
+    id: 'polity-area',
+    label: 'Polity area (km², source)',
+    kind: 'region',
+    domain: 'history',
+    units: 'polities',
+    source: { mode: 'unit', field: 'area' },
+    provider: GEOGRAPHIES.polities.provider,
+    license: GEOGRAPHIES.polities.license,
+    attribution: GEOGRAPHIES.polities.attribution,
+    defaultScale: 'quantile',
+    defaultRamp: 'BuGn',
+    // An area on the area channel: drawn at its km², not scaled by it on top of its own size.
+    cartogram: 'density',
+    note: 'The source’s area for the whole record in km², not the area of the polygon as drawn here; it changes from one record of a polity to the next.',
   },
   // ── Submarine cables (M4, maritime): the other network under the sea ─────────────────────
   cables: {

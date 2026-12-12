@@ -24,6 +24,10 @@ import type { Dataset } from './catalog'
 import { markerStyleFor, PLATE_STYLE, SEA_BLUE, CABLE_AMBER, WINDS_COLOR, CURRENTS_COLOR } from './layer-styles'
 import { topmostSelected } from './taxonomy'
 import type { Taxonomy } from './taxonomy'
+import { unitsNamedBy } from './unit-values'
+import { bubbleUnits, cartogramUnits } from './unit-parts'
+import { cartogramWeights } from './cartogram'
+import type { UnitParts } from './unit-parts'
 import { regionValues, loadPointsMerged, loadPairData, loadLinesData, loadLinesMerged, loadSurfaceData } from './data-loaders'
 import { isFine } from './tiers'
 import type { Tier } from './tiers'
@@ -114,7 +118,12 @@ async function resolveSurface(b: Binding, month: number | undefined, fine: boole
 // Merge the (single) choropleth binding (colour) and the (single) area binding (cartogram)
 // on region geometry into one region layer, so both encode the same path set.
 // No units at the year (a real gap in a historical record) draws nothing, and so earns no credit.
-async function resolveRegion(choro: Binding | undefined, area: Binding | undefined, units: () => Promise<FeatureCollection>): Promise<ResolvedLayer | null> {
+async function resolveRegion(
+  choro: Binding | undefined,
+  area: Binding | undefined,
+  units: () => Promise<FeatureCollection>,
+  parts: UnitParts,
+): Promise<ResolvedLayer | null> {
   if (!choro && !area) return null
   const features = await units()
   if (!features.features.length) return null
@@ -134,25 +143,31 @@ async function resolveRegion(choro: Binding | undefined, area: Binding | undefin
   if (area) {
     const ds = DATASETS[area.dataset]!
     const rv = await regionValues(ds, units)
-    layer.area = { values: rv.values, domain: rv.domain }
+    // Weights from the whole units (before any part split), so a unit has one factor.
+    const weights = cartogramWeights(ds.cartogram ?? 'magnitude', features, rv.values)
+    layer.area = { values: rv.values, domain: rv.domain, ...(weights ? { weights } : {}) }
   }
+  // The colour dataset may name each unit its own way in the tooltip (the composite view); a
+  // cartogram of scattered units scales each part in place.
+  const named = choro ? DATASETS[choro.dataset]?.unitName : undefined
+  const shown = named ? unitsNamedBy(features, named) : features
   return {
     id: `region-${choro?.dataset ?? 'x'}-${area?.dataset ?? 'x'}`,
     primitive: 'region',
-    features,
+    features: area ? cartogramUnits(shown, parts) : shown,
     style: { stroke: 'rgba(0,0,0,0.25)', strokeWidth: 0.4 },
     ...layer,
   }
 }
 
-async function resolveBubble(b: Binding, units: () => Promise<FeatureCollection>): Promise<ResolvedLayer | null> {
+async function resolveBubble(b: Binding, units: () => Promise<FeatureCollection>, parts: UnitParts): Promise<ResolvedLayer | null> {
   const ds = DATASETS[b.dataset]!
   const [features, rv] = await Promise.all([units(), regionValues(ds, units)])
   if (!features.features.length) return null
   return {
     id: `bubble-${ds.id}`,
     primitive: 'region-symbol',
-    features,
+    features: bubbleUnits(features, parts),
     values: rv.values,
     valueDomain: rv.domain,
     style: { fill: 'rgba(255,140,60,0.55)', stroke: 'rgba(20,10,0,0.6)', radiusRange: [2, 26] },
@@ -345,7 +360,7 @@ export async function buildLayers(
   }
   if (choro || area) {
     const region = [choro, area].filter((b): b is Binding => b != null).sort((a, b) => bindings.indexOf(a) - bindings.indexOf(b))
-    tasks.push(task(region, () => resolveRegion(choro, area, units)))
+    tasks.push(task(region, () => resolveRegion(choro, area, units, GEOGRAPHIES[ctx.geo].unitParts)))
   }
   // The reference outline: another geography's units, stroke-only, above the region and below the
   // overlays. Independent of the base toggle; credited after every binding, only when it drew.
@@ -355,7 +370,7 @@ export async function buildLayers(
   }
   for (const b of bindings.filter((b) => b.channel === 'field')) tasks.push(task([b], () => resolveField(b, month, fine)))
   for (const b of bindings.filter((b) => b.channel === 'arc')) tasks.push(task([b], () => resolveArc(b)))
-  for (const b of bindings.filter((b) => b.channel === 'bubble')) tasks.push(task([b], () => resolveBubble(b, units)))
+  for (const b of bindings.filter((b) => b.channel === 'bubble')) tasks.push(task([b], () => resolveBubble(b, units, GEOGRAPHIES[ctx.geo].unitParts)))
   // Marker bindings that share a snapshot (seaports by type) merge into one layer; different
   // snapshots (airports vs seaports) stay separate.
   const markerGroups = new Map<string, Binding[]>()

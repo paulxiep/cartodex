@@ -120,8 +120,16 @@ export interface ResolvedLayer {
   readonly scale?: ScaleSpec
   /** precomputed [min,max] of `values`, for sqrt sizing (point/bubble). */
   readonly valueDomain?: [number, number]
-  /** region only: optional area (sqrt-scaled) transform driven by a second dataset. */
-  readonly area?: { values: Map<string | number, number>; domain: [number, number] }
+  /** region only: optional area (sqrt-scaled) transform driven by a second dataset. `values` are
+   *  the dataset's values, which the tooltip shows; `weights`, when present, are what the scale
+   *  reads instead (lib/cartogram.ts), for a dataset whose value is itself an area: its value over
+   *  the region's own area, so the drawn area tracks the value instead of counting the region's
+   *  geographic area twice. Without `weights` the values size the regions. */
+  readonly area?: {
+    values: Map<string | number, number>
+    domain: [number, number]
+    weights?: Map<string | number, number>
+  }
 }
 
 /** Context handed to every primitive renderer for the active view + size. */
