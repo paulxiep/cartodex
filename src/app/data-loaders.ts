@@ -16,8 +16,9 @@ import type { Tier } from './tiers'
 import { unitFieldValues } from './unit-values'
 
 // Where the browser reads baked snapshots. Dev serves them from the app itself
-// (`public/data/` -> `./data/`); production points VITE_DATA_BASE at the R2/CDN host the
-// scheduled producer writes to, so data refreshes without an app redeploy.
+// (`public/data/` -> `./data/`); production uses the same default, where a Worker route serves the
+// producer's bucket same-origin, so data refreshes without an app redeploy. VITE_DATA_BASE points a
+// build at an off-origin host instead (staging).
 export const DATA_BASE: string = import.meta.env.VITE_DATA_BASE ?? `${import.meta.env.BASE_URL}data/`
 
 /** URL of a self-hosted base-geometry tier (a `countries` topology), same-origin from DATA_BASE. Passed

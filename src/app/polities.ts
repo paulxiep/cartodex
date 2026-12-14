@@ -10,6 +10,7 @@
 import { feature } from 'topojson-client'
 import type { GeometryCollection, Topology } from 'topojson-specification'
 import type { Feature, FeatureCollection, MultiPolygon } from 'geojson'
+import { isBasis } from './geographies'
 import type { Basis, UnitField, UnitNameField } from './geographies'
 import { POLITIES_FORMAT, POLITIES_OBJECT, POLITY_PALETTE_SIZE, recordActive } from './polities-format'
 import type { PolitiesChunk, PolitiesChunkRef, PolitiesIndex, PolityRecordProps } from './polities-format'
@@ -69,6 +70,7 @@ export function checkIndex(raw: unknown): PolitiesIndex {
   if (!Array.isArray(range) || range.length !== 2 || !isYear(range[0]) || !isYear(range[1]) || range[0] > range[1]) return fail('bad range')
   if (!isYear(palette) || palette < 1 || palette > POLITY_PALETTE_SIZE) return fail(`palette ${String(palette)} outside 1..${POLITY_PALETTE_SIZE}`)
   if (!Array.isArray(units) || !Array.isArray(groups) || !Array.isArray(bases) || bases.length === 0) return fail('missing units, groups or bases')
+  if (!bases.every(isBasis)) return fail(`unknown basis in ${JSON.stringify(bases)}`)
   if (!Array.isArray(changes) || changes.length === 0 || !changes.every(isYear)) return fail('bad change points')
   if (changes[0] !== range[0] || changes.some((y: number, i) => i > 0 && y <= (changes[i - 1] as number))) return fail('change points not sorted from the range start')
   if (!Array.isArray(chunks) || chunks.length === 0) return fail('no chunks')

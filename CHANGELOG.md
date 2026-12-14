@@ -3,7 +3,59 @@
 Changes to the maps you see and interact with, newest first. This project follows
 [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [0.1.4] - 2026-12-17
+
+Maps of the past, and a climate map of the present. You can now draw the world's polities (states,
+empires, kingdoms and other political units) at any year from 3400 BCE to 2024, and lay the borders
+of one era over a map of another. This release also adds Köppen climate zones and a better layout
+on phones.
+
+### Historical maps
+- Switch the map from modern countries to historical polities and pick a year from 3400 BCE to
+  2024. A year control on the map steps from one change in the borders to the next, and also takes
+  a typed year. It shows the span of years over which the borders drawn stay the same.
+- A map of polities starts as borders only. Pick a colouring from the colour list, where the
+  datasets that apply to the chosen geography are now listed first and the others are greyed out
+  below them.
+- The borders come from Seshat's Cliopatria, a scholarly reconstruction drawn from 508 source maps.
+  They show who controlled the ground, not claims or recognised sovereignty, and they are not a
+  survey: each state holds between two source maps and is not checked for every year in between.
+  Frontiers in sparsely documented regions are drawn conservatively. A note under the geography
+  picker says this, with the details one click away.
+- Polygons are drawn as published, so in places the fill runs a little past the coastline.
+- Year zero is skipped, as in the historical calendar: the year after 1 BCE is 1 CE.
+- New gallery cards: the classical empires in 117 CE, the Mongol Empire at its peak in 1279, the
+  world in 1500, and the empires of 1900 on the globe.
+
+### Colour by polity or by empire
+- Each polity gets its own colour, chosen so that polities that share a border at the same time
+  look different. Hover a polity to see its name.
+- Or colour each polity by the empire or confederation it belonged to, so the British Empire in
+  1900, for example, reads as one colour across every continent. The tooltip names both, such as
+  "Holy Roman Empire (Kingdom of Bohemia)".
+
+### Polity area
+- The area of each polity in km², as the source records it, can colour the map, size bubbles, or
+  resize polities as a cartogram. A bubble sits inside the polity it stands for, even for an empire
+  spread across oceans, and a cartogram resizes each part of such an empire where it lies.
+
+### Borders of another era as an outline
+- Draw the borders of one geography as an outline over a map of the other: the 1914 frontiers over
+  today's GDP per capita, or modern borders over a map of 1500 to see where things are. The outline
+  passes your pointer through, so the map beneath still shows its tooltips.
+- A new gallery card shows the 1914 frontiers over today's GDP per capita.
+
+### Name labels
+- Turn on labels to write each unit's name on the map, on historical and modern maps alike. Labels
+  follow zoom, rotation and cartograms, stay inside their own country or polity, never overlap, and
+  are left out where a name does not fit. When colouring by empire, each empire is named once.
+
+### Data sources page
+- A new sources page lists every geography and dataset with its provider, licence and notes, and
+  states the changes made to the historical borders. It is linked from the composer.
+- Credits under the map now link to the source and its licence: the historical borders link to
+  the Cliopatria release and to their entry on the sources page, and licence names such as
+  CC BY 4.0 link to the licence itself.
 
 ### Climate zones
 - A world map of Köppen climate zones: every place on land coloured by its climate, from rainforest

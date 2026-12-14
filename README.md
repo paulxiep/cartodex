@@ -15,15 +15,16 @@ Cartodex is **two orthogonal axes over one typed engine**, rendered as SVG with 
 - **View axis** (how area geometry is laid out, mutually exclusive): `equirectangular`, `equal-earth` (equal-area base), `azimuthal-equidistant` (polar), `orthographic` (spin/zoom globe).
 - **Channel axis** (how a dataset is drawn, composable by capacity): `choropleth` (region→colour), `area` (region→size, an in-place cartogram — needs the equal-area base), `bubble` (region-centroid→size), `marker` (points), `arc` (flows), plus structural `base`. Single-occupancy channels (choropleth/area/bubble) hold one dataset; multi-occupancy (marker/arc) hold many. A **colored cartogram** is `area` + `choropleth` composed; a **bivariate** map is choropleth + bubble. Routes and country relations are the same `arc` channel: topic content is *data*, not new code.
 - **Scale**: per-binding `linear | log | quantile | threshold | sqrt` for magnitudes, defaulted per dataset (log/quantile for skewed magnitudes so GDP/population read as differentiated colour, not near-monochrome); a classified dataset instead draws with a `categorical` scale from its own class table (fill, legend, and tooltip), which no binding overrides. `linear` is range-aware by default (a robust percentile domain, so a few outliers do not flatten the ramp); signed measures use a **diverging** scale around a pivot; and each colour channel renders a **legend** from the resolved scale.
-- **Engine, app boundary**: a reusable `engine/` (views, channels, primitives, render; takes a container, holds no datasets or page chrome) and a thin `app/` (gallery, composer, catalog, loaders, presets) that consumes it. The engine is publishable as a standalone package.
+- **Geography** (which political units the region channels join to, one at a time): modern countries (Natural Earth, keyed by ISO numeric) or historical polities resolved at a **year** (Seshat Cliopatria, keyed by polity name). Land, a stroke-only outline of the other geography, and the year are independent of that choice, and the geography and year resolve app-side, so the engine stays two-axis.
+- **Engine, app boundary**: a reusable `engine/` (views, channels, primitives, render; takes a container, holds no datasets or page chrome) and a thin `app/` (gallery, composer, catalog, geography registry, loaders, presets) that consumes it. The engine is publishable as a standalone package.
 
 | Part | Responsibility |
 |------|----------------|
 | **Engine, views** | One module per view; `build(w,h)` returns a `Projector` `(lon,lat) => [x,y]` |
 | **Engine, channels** | Display modes (`choropleth`/`area`/`bubble`/`marker`/`arc`/`base`) with capacity, over five primitives + a `drawSVG` renderer that projects GeoJSON through the active view |
 | **Engine, render** | `createMap(container, { view, layers })`: builds the projector, draws each layer, wires zoom + drag-rotate + tooltips |
-| **App** | Domain-neutral catalog (kind + licence + default scale), loaders, binding resolver, named `view × bindings` presets, gallery + composer UI |
-| **Producer** | `scripts/build-data.ts`: fetch open sources, join to geometry ids, emit id-keyed snapshots to `public/data/`; per-snapshot weight-budget report |
+| **App** | Domain-neutral catalog (kind + licence + default scale), geography registry and providers (units, land, year axis), one binding policy, loaders, binding resolver, named `view × bindings` presets; four pages: gallery, composer, changelog, and a data-sources ledger |
+| **Producer** | `scripts/build-data.ts`: fetch open sources, join to geometry ids, emit id-keyed snapshots to `public/data/`; the historical polities as an index plus interval chunks, written index last; per-snapshot weight-budget report |
 
 ```
                 Natural Earth base tiers (self-hosted)     thematic / layer sources
@@ -55,7 +56,7 @@ Cartodex is **two orthogonal axes over one typed engine**, rendered as SVG with 
 
 ## Current state
 
-**M0 scaffold, M1 country fundamentals, M2 platform architecture, M3 maritime & environmental, and M4 overlay breadth complete; M5 adds a scalar-surface encoding with real global elevation & bathymetry; M6 makes the colour scales range-aware and adds a legend; M7 adds render and delivery performance (viewport culling, self-hosted multi-resolution geometry tiers fetched by zoom, and a bundle split); M8 adds a categorical scale with real Köppen-Geiger climate zones.** The engine runs on a general **dataset × channel × scale** model: two datasets can share a map, skewed magnitudes read clearly, and the cartogram is a composable area channel. Seaports, the real shipping-lane network, wind/current fields, earthquakes, volcanoes, plate boundaries, rivers, submarine cables, world cities, hypsometric relief, and climate zones ride the same platform.
+**M0 scaffold, M1 country fundamentals, M2 platform architecture, M3 maritime & environmental, and M4 overlay breadth complete; M5 adds a scalar-surface encoding with real global elevation & bathymetry; M6 makes the colour scales range-aware and adds a legend; M7 adds render and delivery performance (viewport culling, self-hosted multi-resolution geometry tiers fetched by zoom, and a bundle split); M8 adds a categorical scale with real Köppen-Geiger climate zones; M9 makes the political geography swappable, with historical polities from 3400 BCE to 2024 on a year control.** The engine runs on a general **dataset × channel × scale** model: two datasets can share a map, skewed magnitudes read clearly, and the cartogram is a composable area channel. Seaports, the real shipping-lane network, wind/current fields, earthquakes, volcanoes, plate boundaries, rivers, submarine cables, world cities, hypsometric relief, and climate zones ride the same platform.
 
 **M0 — Scaffold** laid the engine: four views (equirectangular, azimuthal-equidistant, orthographic, and a non-contiguous cartogram), the four layer primitives, the gallery + composer (view picker, layer toggles, compatibility gating, attribution), the licensing-aware data loader, and a producer that emits id-keyed snapshots. First data: World Bank population and OpenFlights airports + routes.
 
@@ -114,7 +115,16 @@ Cartodex is **two orthogonal axes over one typed engine**, rendered as SVG with 
 - **Sharper relief and sea temperature**: elevation and SST bands were half a grid cell off; they now sit on their samples, and SST closes its seam at the antimeridian.
 - **Mobile composer**: the map, legend, and attribution now stack above the controls on narrow screens.
 
-Strict TypeScript and ESLint pass; `vite build` ships a static `dist/`.
+**M9: Historical polities** makes the set of political units a choice (a geography), and adds a second one resolved at a year:
+
+- **Seshat Cliopatria v0.2.2** (CC BY 4.0): polity borders from 3400 BCE to 2024, reconstructed from 508 source maps and drawn as the source's `control` basis (who held the ground, not claims). The producer range-reads one pinned member out of the release archive and ships 1,551 polities as an index plus 11 interval chunks of at most 900 KiB each, published index last so a reader never sees a half-written generation.
+- **A year control**: steps between the source's 508 change points (year 0 skipped, 1 BCE to 1 CE), deep-linked in the URL. The year resolves app-side, as the month does, and only the chunk for the shown year is fetched.
+- **Identity colour**: a palette index per polity, assigned at build time so that coexisting neighbours differ, with no legend; or the colour of the outermost composite (an empire) a polity belonged to. Polity area (the source's km²) binds colour, bubble and cartogram.
+- **Reference outlines**: the other geography drawn stroke-only over the map, in both directions (1914 frontiers over modern GDP; modern borders over 1500).
+- **Labels**: optional unit names on either geography, placed in screen space every paint so they follow zoom, rotation and the cartogram.
+- **A data-sources page** rendered from the same ledger as `docs/DATA_SOURCES.md`; credits link to the source and its licence. Five new gallery cards, from the classical empires to the 1914 frontiers.
+
+Strict TypeScript and ESLint pass; `pnpm build` ships a self-contained static `dist/` (app plus local data snapshots), and `pnpm build-app` the app-only `dist/` that is deployed, with data served separately.
 
 Not wired: detailed energy mix and emissions, agricultural production volumes, mineral reserves, bilateral-trade relations, and the contiguous cartogram.
 
@@ -131,6 +141,7 @@ Not wired: detailed energy mix and emissions, agricultural production volumes, m
 | **M6 — Scale & legend robustness** | range-aware colour (a robust percentile domain by default, so outliers stop flattening the ramp); a diverging scale for signed indicators (growth, net migration, and the new FDI net inflows) reusing the M5 per-side ramp model; and a legend rendered from the resolved scale for each colour channel. Categorical support deferred until a classified dataset lands | Done |
 | **M7: Render & delivery performance** | viewport culling (flat window + frame-sized globe cap); self-hosted multi-resolution base tiers (110m/50m/10m from one Natural Earth source) plus a coarse/fine river tier, fetched on zoom with hysteresis (coarse by default); a d3/engine bundle split so the gallery ships neither. Single d3-svg, client-side | Done |
 | **M8: Categorical scales** | a `categorical` colour scale (declared class table → fill, legend, tooltip) with an exhaustive per-kind legend and one scale-override rule; Köppen-Geiger 1991–2020 climate zones (Beck et al. 2023, CC BY 4.0) built as an exact class partition of the 0.5° raster; scalar contour registration fixed; mobile composer layout | Done |
+| **M9: Historical polities** | a geography registry (exclusive unit set; land, outline, year and basis orthogonal) with one binding policy; Seshat Cliopatria v0.2.2 polities (CC BY 4.0) from 3400 BCE to 2024 as interval chunks with an index published last; an app-side year control over the source's change points; an `identity` colour scale and composite colouring; polity area; reference outlines in both directions; screen-space labels; a data-sources page with linked credits | Done |
 
 Later milestones are refined here as work is defined.
 
@@ -150,4 +161,5 @@ Contributions are welcome. Contributors sign a Contributor License Agreement (Li
 - **Architecture:** `Two Orthogonal Axes (View x Layers)` · `Layer Primitives x Datasets` · `Routes = Relations (flow)` · `Engine / App Boundary` · `Open View/Layer/Dataset Registries` · `Compatibility Table` · `Publishable Engine`
 - **Data & licensing:** `TopoJSON base tiers (Natural Earth)` · `World Bank WDI · OpenFlights` · `Licensing-Aware Loader (baked · client-fetch · Worker-proxy)` · `Attribution / Display Rights` · `Id-Keyed Snapshots` · `Geometry-Join Crosswalk (ISO-3166)` · `Off-Build Scheduled Producer`
 - **Country data:** `World Bank WDI (CC-BY 4.0)` · `~30 Indicators (Demographics · Economy · Resources · Health)` · `Declarative Indicator Registry` · `Themed Layer Grouping` · `Latest Non-Null Value Select (mrv)`
+- **Historical geography:** `Swappable Geography Registry` · `Seshat Cliopatria v0.2.2 (CC BY 4.0)` · `Historical Polities 3400 BCE–2024` · `App-Side Year Axis` · `Interval Chunks, Index Published Last` · `Identity Colour (Graph-Coloured Palette)` · `Composite (Empire) Colouring` · `Reference Outlines` · `Screen-Space Label Placement` · `De Facto Control Basis`
 - **Toolchain & delivery:** `TypeScript (strict)` · `ESLint (typescript-eslint)` · `Vite` · `pnpm (global hard-linked store)` · `Static App on CDN` · `Off-Build Producer` · `Private Storage, Same-Origin Read`

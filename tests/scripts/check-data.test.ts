@@ -12,6 +12,7 @@ import { POLITIES_FAMILY, checkDir, politiesIndexProblems, politiesReleaseProble
 import { diskReader, fingerprintMismatch, fingerprintedName, lockFile, pendingFile, previousFile, stagedReader, writeFamily } from '../../scripts/data-family'
 import { SEED_MARKER, removalRefusal, removeSnapshot, seedSnapshot } from '../../scripts/seed-snapshot'
 import { POLITIES_RELEASE } from '../../scripts/sources/history/cliopatria'
+import type { PolitiesRelease } from '../../scripts/sources/history/cliopatria'
 import type { StagedFamily } from '../../scripts/data-family'
 import { POLITIES_INDEX_FILE } from '../../src/app/polities-format'
 import type { PolitiesIndex } from '../../src/app/polities-format'
@@ -62,6 +63,43 @@ describe('check-data', () => {
     assert.ok(politiesIndexProblems(short).some((p) => /last chunk ends/.test(p)))
     const colours = { ...index, units: index.units.map(([n]) => [n, index.palette] as const) }
     assert.ok(politiesIndexProblems(colours).some((p) => /colour < palette/.test(p)))
+    const basis = { ...index, bases: ['occupied'] }
+    assert.ok(politiesIndexProblems(basis).some((p) => /known basis/.test(p)))
+    assert.ok(politiesIndexProblems({ ...index, bases: ['control', 'control'] }).some((p) => /without repeats/.test(p)))
+  })
+
+  it('is bounded by the file, not by the years written in it', () => {
+    const index = fixtureFamily().index
+    // 2^53 is an integer no `year + 1` can step past: a walk over the range would never end.
+    const huge = { ...index, range: [index.range[0], 2 ** 53], chunks: index.chunks.map((c, i, all) => (i === all.length - 1 ? { ...c, to: 2 ** 53 } : c)) }
+    const started = performance.now()
+    const problems = politiesIndexProblems(huge)
+    assert.ok(performance.now() - started < 1000, 'returned at once')
+    assert.ok(problems.some((p) => /range must be two safe integers/.test(p)), problems.join('\n'))
+    // A range that is valid but vast is checked by its chunks, not year by year.
+    const wide = { ...index, range: [index.range[0], Number.MAX_SAFE_INTEGER], chunks: index.chunks.map((c, i, all) => (i === all.length - 1 ? { ...c, to: Number.MAX_SAFE_INTEGER } : c)) }
+    const again = performance.now()
+    assert.deepEqual(politiesIndexProblems(wide), [])
+    assert.ok(performance.now() - again < 1000, 'returned at once')
+  })
+
+  it('recomputes the change years from the records in the chunks', () => {
+    const { dir, index } = fixtureCopy()
+    const write = (changes: readonly number[]): void => writeFileSync(join(dir, POLITIES_INDEX_FILE), JSON.stringify({ ...index, changes }))
+    // Well-formed on its own (sorted, in range, starting at the range's start), but not the records' changes:
+    write([index.range[0]])
+    assert.deepEqual(politiesIndexProblems({ ...index, changes: [index.range[0]] }), [])
+    const dropped = checkDir(dir).polities!
+    assert.equal(dropped.length, 1)
+    assert.match(dropped[0]!, new RegExp(`changes lists 1 years, the records in the chunks imply ${index.changes.length}; ${index.changes.length - 1} missing`))
+    // A year at which no record starts or has just ended:
+    const invented = index.changes.findIndex((y, i) => i > 0 && y - index.changes[i - 1]! > 1)
+    assert.ok(invented > 0, 'the fixture has a span longer than a year')
+    write([...index.changes.slice(0, invented), index.changes[invented]! - 1, ...index.changes.slice(invented)])
+    assert.match(checkDir(dir).polities!.join(), /1 not a change in any record/)
+    write(index.changes)
+    assert.deepEqual(checkDir(dir).polities, [])
+    rmSync(dir, { recursive: true })
   })
 
   it('names members by content fingerprint', () => {
@@ -165,7 +203,7 @@ describe('release policy', () => {
   it('passes a family that meets the policy, and enforces the ceiling', () => {
     const fam = fixtureFamily()
     const index = fam.index
-    const policy = { source: index.source, floors: { units: 6, records: 14 }, ceiling: 921_600, palette: index.palette }
+    const policy: PolitiesRelease = { source: index.source, floors: { units: 6, records: 14 }, ceiling: 921_600, palette: index.palette, range: index.range, basis: 'control' }
     assert.deepEqual(politiesReleaseProblems(stagedReader(fam.staged), policy), [])
     assert.deepEqual(politiesReleaseProblems(stagedReader(fam.staged), { ...policy, floors: { units: 6, records: 15 } }), [
       'polities-index.json: 14 records in the chunks, below the floor of 15',
@@ -173,7 +211,24 @@ describe('release policy', () => {
     const tight = politiesReleaseProblems(stagedReader(fam.staged), { ...policy, ceiling: 2000 })
     assert.equal(tight.filter((p) => /over the 2000-byte ceiling/.test(p)).length, 3)
     assert.match(politiesReleaseProblems(stagedReader(fam.staged), { ...policy, palette: 10 }).join(), /palette of 12, the release uses 10/)
+    assert.match(politiesReleaseProblems(stagedReader(fam.staged), { ...policy, range: [index.range[0], index.range[1] + 1] }).join(), /range is .*the release serves/)
     assert.deepEqual(POLITIES_RELEASE.floors, { units: 1500, records: 11000 })
+    assert.deepEqual(POLITIES_RELEASE.range, [-3400, 2024])
+    assert.equal(POLITIES_RELEASE.basis, 'control')
+  })
+
+  it('refuses an index that serves another border basis than the release', () => {
+    // Structurally fine, and every fingerprinted chunk untouched; but the app asks for its
+    // geography's basis, so this index would draw a map with no polities on it.
+    const fam = fixtureFamily()
+    const policy: PolitiesRelease = { source: fam.index.source, floors: { units: 6, records: 14 }, ceiling: 921_600, palette: fam.index.palette, range: fam.index.range, basis: 'control' }
+    const index = { ...fam.index, bases: ['sovereign'] }
+    const staged = { ...fam.staged, index: { ...fam.staged.index, bytes: new TextEncoder().encode(JSON.stringify(index)) } }
+    assert.deepEqual(politiesStructureProblems(stagedReader(staged)), [])
+    assert.deepEqual(politiesReleaseProblems(stagedReader(staged), policy), [
+      'polities-index.json: bases is ["sovereign"], the release serves exactly ["control"]',
+    ])
+    assert.match(politiesReleaseProblems(stagedReader(fam.staged), { ...policy, basis: 'claim' }).join(), /the release serves exactly \["claim"\]/)
   })
 
   it('fails an index without a source at both levels', () => {

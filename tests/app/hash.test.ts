@@ -3,26 +3,10 @@ import assert from 'node:assert/strict'
 import { parseHash, normalizeState } from '../../src/app/hash'
 import { toHash, yearGeography } from '../../src/app/state'
 import type { Binding, State } from '../../src/app/state'
-import { PRESETS, presetHash } from '../../src/app/presets'
+import { PRESETS, presetState } from '../../src/app/presets'
 
 // The fallback every parse in this file uses: a fixed month, so month comparisons are deterministic.
 const F: State = { view: 'equirectangular', geo: 'modern', bindings: [{ channel: 'base', dataset: 'land' }], month: 1 }
-
-// Each preset's hash as shipped in M8 (053ca52). A modern map must emit exactly these.
-const M8_HASHES: Record<string, string> = {
-  'gdp-and-population': '#view=equirectangular&base=land&choropleth=gdp-per-capita&bubble=population',
-  'population-growth': '#view=orthographic&base=land&choropleth=pop-growth',
-  'colored-cartogram': '#view=equal-earth&area=population&choropleth=gdp-per-capita',
-  'relief-bathymetry': '#view=equirectangular&surface=elevation&base=land',
-  'koppen-climate': '#view=equal-earth&surface=koppen&base=land',
-  'sst-currents': '#view=equirectangular&surface=sst&field=currents&base=land&month=7',
-  'seaports-lanes': '#view=equirectangular&base=land&lane=shipping&marker=ports',
-  'polar-flights': '#view=azimuthal-equidistant&base=land&marker=airports&arc=flights',
-  'ring-of-fire-globe': '#view=orthographic&base=land&lane=plate-boundaries&marker=quakes-recent,volcanoes',
-  'cities-rivers': '#view=equirectangular&base=land&lane=rivers&marker=cities',
-}
-
-const stateOf = (p: (typeof PRESETS)[number]): State => ({ view: p.view, geo: 'modern', bindings: p.bindings, month: p.month ?? 1 })
 
 // Bindings as a set: the parser walks the channel registry while toHash keeps insertion order.
 const bindingSet = (bs: Binding[]): string[] =>
@@ -30,23 +14,17 @@ const bindingSet = (bs: Binding[]): string[] =>
 
 const parse = (hash: string): State => parseHash(hash, F)
 
-test('legacy snapshot: every preset emits exactly its M8 hash', () => {
-  assert.deepEqual(PRESETS.map((p) => p.id).sort(), Object.keys(M8_HASHES).sort())
-  for (const p of PRESETS) {
-    assert.equal(presetHash(p), M8_HASHES[p.id], `presetHash ${p.id}`)
-    assert.equal(toHash({ ...p, geo: 'modern', month: p.month ?? 1 }), M8_HASHES[p.id], `toHash ${p.id}`)
-  }
-})
-
+// The exact hash every preset emits is pinned in presets.test.ts.
 test('canonical round trip: every preset parses back to the same normalized state', () => {
   for (const p of PRESETS) {
-    const s = normalizeState(stateOf(p))
+    const s = normalizeState(presetState(p, F.month))
     const back = normalizeState(parse(toHash(s)))
     assert.equal(back.view, s.view, p.id)
     assert.equal(back.month, s.month, p.id)
     assert.equal(back.geo, s.geo, p.id)
-    assert.equal(back.year, undefined, p.id)
-    assert.equal(back.outline, undefined, p.id)
+    assert.equal(back.year, s.year, p.id)
+    assert.equal(back.outline, s.outline, p.id)
+    assert.equal(back.labels, s.labels, p.id)
     assert.deepEqual(bindingSet(back.bindings), bindingSet(s.bindings), p.id)
     assert.notEqual(back, F, `${p.id} must not fall back`)
   }

@@ -17,7 +17,11 @@ export type GeographyId = 'modern' | 'polities'
  * Which border relation a geography's units follow, in BorderDrift's vocabulary: `control` (de
  * facto administration), `sovereign` (recognised sovereignty), `claim` (claimed territory).
  */
-export type Basis = 'control' | 'sovereign' | 'claim'
+export const BASES = ['control', 'sovereign', 'claim'] as const
+export type Basis = (typeof BASES)[number]
+
+/** Whether a raw value (e.g. an entry of a fetched manifest) names a basis. */
+export const isBasis = (raw: unknown): raw is Basis => (BASES as readonly unknown[]).includes(raw)
 
 /** Land sources, keyed for geography-providers.ts. */
 export type LandSourceId = 'natural-earth'

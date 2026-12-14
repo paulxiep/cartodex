@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { bindable } from '../../src/app/binding-policy'
-import { DATASETS } from '../../src/app/catalog'
+import { acceptsBinding, bindable, usableFirst } from '../../src/app/binding-policy'
+import { DATASETS, DATASET_LIST, DOMAIN_ORDER } from '../../src/app/catalog'
 import type { Dataset } from '../../src/app/catalog'
 import type { GeographyId } from '../../src/app/geographies'
 import { CHANNELS } from '../../src/engine/channels'
@@ -78,5 +78,30 @@ test('the real polity row: choropleth on polities only, never a size channel', (
   for (const ch of REGION_CHANNELS) {
     assert.equal(bindable(ch, polity, 'modern'), false, `${ch.id}: polity on modern`)
     assert.equal(bindable(ch, gdp, 'polities'), false, `${ch.id}: ISO data on polities`)
+  }
+})
+
+// The order the composer lists a region channel's dataset groups in: by domain, as the catalog has
+// them, with the groups the geography can bind first.
+const regionGroups = (channel: 'choropleth' | 'area' | 'bubble', geo: GeographyId): string[] => {
+  const groups = DOMAIN_ORDER.map((domain) => ({ domain, datasets: DATASET_LIST.filter((d) => d.kind === 'region' && d.domain === domain) })).filter((g) => g.datasets.length > 0)
+  return usableFirst(groups, (g) => g.datasets.some((d) => acceptsBinding(channel, d.id, geo))).map((g) => g.domain)
+}
+
+test('usableFirst is a stable partition', () => {
+  assert.deepEqual(usableFirst([1, 2, 3, 4, 5], (n) => n % 2 === 0), [2, 4, 1, 3, 5])
+  assert.deepEqual(usableFirst(['a', 'b'], () => true), ['a', 'b'])
+  assert.deepEqual(usableFirst(['a', 'b'], () => false), ['a', 'b'])
+})
+
+test('a region channel lists the active geography’s dataset groups first', () => {
+  const catalogOrder = regionGroups('choropleth', 'modern')
+  // Modern: the catalog's own order (history, the polity datasets, is last and unusable).
+  assert.equal(catalogOrder.at(-1), 'history')
+  assert.deepEqual(catalogOrder, DOMAIN_ORDER.filter((d) => catalogOrder.includes(d)))
+  // Polities: history moves to the top; the modern groups follow in the same order as before.
+  for (const channel of ['choropleth', 'area', 'bubble'] as const) {
+    assert.deepEqual(regionGroups(channel, 'polities'), ['history', ...catalogOrder.filter((d) => d !== 'history')], channel)
+    assert.deepEqual(regionGroups(channel, 'modern'), catalogOrder, channel)
   }
 })

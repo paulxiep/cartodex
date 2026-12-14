@@ -11,7 +11,7 @@
 // start year. Every structural assumption the build relies on is checked here and fails loudly.
 
 import type { Feature, MultiPolygon, Polygon } from 'geojson'
-import { nextYear } from '../../../../src/app/polities-format'
+import { changePoints } from '../../../../src/app/polities-format'
 
 /** The source's properties, as published in Cliopatria v0.2.2. */
 export interface CliopatriaProps {
@@ -126,18 +126,6 @@ export function outermostGroup(
     throw new Error(`cliopatria: "${row.Name}" ${row.FromYear}: MemberOf "${row.MemberOf}" has ${outer.length} outermost groups at ${row.FromYear} (expected one chain)`)
   }
   return outer[0]
-}
-
-/** Change points of a set of inclusive spans within [first, last]: every start, and the year after
- *  every end (on the skip-zero calendar). */
-export function changePoints(spans: ReadonlyArray<{ from: number; to: number }>, last: number): number[] {
-  const set = new Set<number>()
-  for (const s of spans) {
-    set.add(s.from)
-    const after = nextYear(s.to)
-    if (after <= last) set.add(after)
-  }
-  return [...set].sort((a, b) => a - b)
 }
 
 /** Classify, validate and resolve the source rows into sorted leaf records. */

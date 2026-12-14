@@ -1,18 +1,16 @@
 // The gallery / "codex": a grid of preset (view × layers) cards, each deep-linking
-// into the composer. Adding a showcase is a new entry in presets.ts.
+// into the composer. Adding a showcase is a new entry in presets.ts; the card's tags are data
+// (presetTags), so this module only renders.
 
-import { VIEW_META } from '../engine/views/meta'
-import { DATASETS } from './catalog'
-import { PRESETS, presetHash } from './presets'
+import { PRESETS, presetHash, presetTags } from './presets'
 import type { Preset } from './presets'
 import { VERSION } from './version'
 
 function cell(p: Preset): string {
   const href = `${import.meta.env.BASE_URL}compose.html${presetHash(p)}`
-  const view = VIEW_META[p.view]
-  const layers = p.bindings
-    .map((b) => (b.channel === 'base' ? 'Base' : DATASETS[b.dataset]?.label ?? b.dataset))
-    .join(' · ')
+  const tags = presetTags(p)
+    .map((t) => `<span class="tag ${t.kind}">${t.text}</span>`)
+    .join('\n        ')
   return `
     <a class="card" href="${href}">
       <div class="card-body">
@@ -20,8 +18,7 @@ function cell(p: Preset): string {
         <p>${p.description}</p>
       </div>
       <div class="card-meta">
-        <span class="tag view">${view}</span>
-        <span class="tag layers">${layers}</span>
+        ${tags}
       </div>
     </a>`
 }

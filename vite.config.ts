@@ -6,6 +6,10 @@ import { defineConfig } from 'vite'
 //   changelog.html - the changelog, rendered from CHANGELOG.md
 //   sources.html   - the data-sources ledger, rendered from the registries (src/app/ledger.ts)
 // Relative base ('./') keeps assets working at any host root (Cloudflare Pages custom domain).
+//
+// This config builds the self-contained app: `public/` (the local data snapshots) is copied into
+// dist/, so the result runs from any static host or `vite preview`. The deployed artifact is the
+// app-only build in vite.app.config.ts, which leaves the data out.
 export default defineConfig({
   base: './',
   // host: true so the container's dev server is reachable from the host browser.

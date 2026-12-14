@@ -22,6 +22,17 @@ export function bindable(channel: Channel, ds: Dataset, geo: GeographyId): boole
   return true
 }
 
+/**
+ * `items` with the usable ones first, each side keeping its given order (a stable partition). The
+ * composer lists a channel's dataset groups this way: the groups holding a dataset the requested
+ * geography can bind come first, and the rest stay listed, greyed out, below them. So switching to
+ * historical polities brings their datasets to the top of the colour picker, and switching back
+ * restores the catalog order.
+ */
+export function usableFirst<T>(items: readonly T[], usable: (item: T) => boolean): T[] {
+  return [...items.filter(usable), ...items.filter((item) => !usable(item))]
+}
+
 /** Whether a selection may be accepted into the REQUESTED map on `geo`: the dataset exists and
  *  `bindable` holds there. The composer asks this of every selection before adding it (and greys
  *  out the options it rejects), using the geography just requested, not the one last drawn, so a map

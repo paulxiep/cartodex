@@ -20,6 +20,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { POLITY_PALETTE_SIZE } from '../../../src/app/polities-format'
 import type { PolitiesSource } from '../../../src/app/polities-format'
+import type { Basis } from '../../../src/app/geographies'
 import { bytesZipSource, checkPinnedBytes, listZipEntries, readPinnedEntry, sha256Hex, urlZipSource } from '../_zip'
 import type { MemberPin } from '../_zip'
 import { politiesFamily } from './adapters/family'
@@ -67,6 +68,12 @@ export interface PolitiesRelease {
   ceiling: number
   /** the identity palette size the colours were assigned for (the contract's) */
   palette: number
+  /** the first and last year the release serves, inclusive (v0.2.2: 3400 BCE to 2024); gallery
+   *  presets are tested to open at a year inside it */
+  range: readonly [first: number, last: number]
+  /** the one border basis every record asserts; the index must serve exactly this basis, because
+   *  the app asks for its geography's basis and draws nothing it is not served */
+  basis: Basis
 }
 
 export const POLITIES_RELEASE: PolitiesRelease = {
@@ -74,6 +81,8 @@ export const POLITIES_RELEASE: PolitiesRelease = {
   floors: { units: 1_500, records: 11_000 },
   ceiling: 921_600,
   palette: POLITY_PALETTE_SIZE,
+  range: [-3400, 2024],
+  basis: 'control', // Cliopatria draws who controlled the ground; it has no de jure concept
 }
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
@@ -143,7 +152,7 @@ export async function buildPolities(opts: PolitiesBuildOptions): Promise<Politie
   const features = await readCliopatriaFeatures(await loadCliopatriaMember())
   return politiesFamily(features, {
     source: CLIOPATRIA_SOURCE,
-    basis: 'control', // Cliopatria draws who controlled the ground; it has no de jure concept
+    basis: POLITIES_RELEASE.basis,
     palette: POLITIES_RELEASE.palette,
     target: opts.target ?? opts.ceiling,
     ceiling: opts.ceiling,

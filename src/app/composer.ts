@@ -19,9 +19,9 @@
 import { createMap, getView, compatible, VIEW_LIST, CHANNEL_LIST } from '../engine'
 import { VIEW_META } from '../engine/views/meta'
 import type { Channel, MapHandle, ViewId } from '../engine'
-import { acceptsBinding } from './binding-policy'
+import { acceptsBinding, usableFirst } from './binding-policy'
 import { LICENSE_LINKS, creditParts } from './credits'
-import { DEFAULT_GEOGRAPHY, GEOGRAPHIES, GEOGRAPHY_LIST, isGeographyId } from './geographies'
+import { GEOGRAPHIES, GEOGRAPHY_LIST, isGeographyId } from './geographies'
 import type { GeographyId } from './geographies'
 import { yearAxisOf } from './geography-providers'
 import { parseHash, normalizeState, taxonomyFor } from './hash'
@@ -33,20 +33,15 @@ import { DATASETS, datasetsOfKind, DOMAIN_ORDER, DOMAIN_LABELS } from './catalog
 import type { Dataset } from './catalog'
 import { SOURCES_PAGE } from './ledger'
 import { noteHtml } from './notes'
-import { PRESETS } from './presets'
+import { PRESETS, presetState } from './presets'
 import { landedState, withBase, withGeography, withLabels, withMulti, withOutline, withSingle } from './state-edits'
-import { toHash, defaultMonth, yearGeography } from './state'
+import { toHash, yearGeography } from './state'
 import type { Binding, State } from './state'
 import { VERSION } from './version'
 import { stepChange, yearControlView, yearFromInput } from './year-axis'
 import type { YearAxis } from './year-axis'
 
-const DEFAULT: State = {
-  view: PRESETS[0]!.view,
-  geo: DEFAULT_GEOGRAPHY,
-  bindings: PRESETS[0]!.bindings,
-  month: PRESETS[0]!.month ?? defaultMonth(),
-}
+const DEFAULT: State = presetState(PRESETS[0]!)
 
 // How long requests made during an apply wait for it before the latest state starts anyway: they
 // coalesce into one follow-up, and a stalled fetch delays the next render by at most this.
@@ -100,7 +95,9 @@ function renderCredits(el: HTMLElement, credits: readonly string[]): void {
   el.replaceChildren(...nodes)
 }
 
-// Static markup for one channel slot (options never change; only value/enabled/checked do).
+// Static markup for one channel slot. The options never change; refreshInputs sets their value,
+// enabled and checked state, and lists a select's groups with the usable ones first (data-order
+// keeps each group's catalog position).
 function channelSlotHtml(ch: Channel): string {
   if (ch.capacity === 'structural') {
     return `
@@ -112,8 +109,8 @@ function channelSlotHtml(ch: Channel): string {
   if (ch.capacity === 'single') {
     const groups = byDomain(datasets)
       .map(
-        (g) =>
-          `<optgroup label="${esc(g.label)}">${g.datasets
+        (g, i) =>
+          `<optgroup label="${esc(g.label)}" data-order="${i}">${g.datasets
             .map((d) => `<option value="${d.id}">${esc(d.label)}</option>`)
             .join('')}</optgroup>`,
       )
@@ -157,10 +154,14 @@ function channelSlotHtml(ch: Channel): string {
 }
 
 export async function mountComposer(root: HTMLElement): Promise<void> {
+  // Panel order follows what depends on what. View comes first: the projection is independent of
+  // everything below it. Geography sits directly above the channels, because it decides which region
+  // datasets they can bind (and its outline and reading note belong with it).
   root.innerHTML = `
     <aside class="panel">
       <a class="back" href="${import.meta.env.BASE_URL}">← gallery</a>
       <h1>Cartodex <a class="version" href="${import.meta.env.BASE_URL}changelog.html" title="Changelog">v${VERSION}</a><a class="sources-link" href="${import.meta.env.BASE_URL}${SOURCES_PAGE}" title="Data sources and licences">sources</a></h1>
+      <section><h2>View</h2><div class="views" id="views"></div></section>
       <section><h2>Geography</h2>
         <select id="geo" class="geo-select" aria-label="Geography">
           ${GEOGRAPHY_LIST.map((g) => `<option value="${g.id}">${esc(g.label)}</option>`).join('')}
@@ -175,7 +176,6 @@ export async function mountComposer(root: HTMLElement): Promise<void> {
           <div id="outline-note" hidden></div>
         </div>
       </section>
-      <section><h2>View</h2><div class="views" id="views"></div></section>
       <section><h2>Channels</h2><div class="channels" id="channels">
         ${CHANNEL_LIST.map(channelSlotHtml).join('')}
         <div class="channel-slot labels-slot">
@@ -282,8 +282,6 @@ export async function mountComposer(root: HTMLElement): Promise<void> {
     }
   }
 
-  // Global month control (temporal axis): winds/currents/SST are baked per month, and this picks
-  // which loads. Only the shown month is fetched, so switching months lazy-loads one snapshot.
   // Geography: switching keeps the base toggle and every binding the new geography can bind.
   geoSel.addEventListener('change', () => {
     if (isGeographyId(geoSel.value)) setGeography(geoSel.value)
@@ -319,6 +317,8 @@ export async function mountComposer(root: HTMLElement): Promise<void> {
   yearPrev.addEventListener('click', () => stepYear(-1))
   yearNext.addEventListener('click', () => stepYear(1))
 
+  // Global month control (temporal axis): winds/currents/SST are baked per month, and this picks
+  // which loads. Only the shown month is fetched, so switching months lazy-loads one snapshot.
   monthSel.addEventListener('change', (e) => setMonth(Number((e.target as HTMLSelectElement).value)))
   monthEl.querySelector<HTMLButtonElement>('button[data-role="month-prev"]')!
     .addEventListener('click', () => setMonth(state.month - 1))
@@ -510,6 +510,11 @@ export async function mountComposer(root: HTMLElement): Promise<void> {
         sel.querySelectorAll<HTMLOptionElement>('option').forEach((opt) => {
           opt.disabled = !selectable(ch, opt.value)
         })
+        // Groups with a selectable dataset first, in catalog order; the rest below. Moved only when
+        // the order changes (a geography switch), after the "none" option.
+        const groups = [...sel.querySelectorAll<HTMLOptGroupElement>('optgroup')].sort((a, b) => Number(a.dataset['order']) - Number(b.dataset['order']))
+        const ordered = usableFirst(groups, (g) => [...g.querySelectorAll<HTMLOptionElement>('option')].some((opt) => !opt.disabled))
+        if (ordered.some((g, i) => sel.children[i + 1] !== g)) sel.append(...ordered)
         sel.value = mine[0]?.dataset ?? ''
         const ds = mine[0] ? DATASETS[mine[0].dataset] : undefined
         renderNote(slot.querySelector<HTMLElement>('[data-role="note"]')!, ds?.note, ds?.noteDetail)

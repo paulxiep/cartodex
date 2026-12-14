@@ -134,6 +134,9 @@ export function createPolitiesSource(opts: PolitiesSourceOptions): PolitiesSourc
 
   async function unitsAt(year: number | undefined, basis: Basis): Promise<FeatureCollection> {
     const idx = await index()
+    // A basis the manifest does not serve is a failed load, not an empty map: no record would match
+    // it, and a map with no polities and no error reads as "nobody was here".
+    if (!idx.bases.includes(basis)) throw new Error(`polities: the index serves ${idx.bases.join(', ')} borders, not ${basis}`)
     const y = resolveYear(idx, year)
     return resolveUnits(await chunk(idx, y), y, basis)
   }

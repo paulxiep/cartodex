@@ -134,6 +134,7 @@ describe('resolver', () => {
     assert.throws(() => checkIndex({ ...raw, palette: 13 }), /palette/)
     assert.throws(() => checkIndex({ ...raw, chunks: (raw['chunks'] as unknown[]).slice(1) }), /contiguous/)
     assert.throws(() => checkIndex({ ...raw, changes: [462, 462] }), /sorted/)
+    assert.throws(() => checkIndex({ ...raw, bases: ['occupied'] }), /unknown basis/)
     assert.throws(() => checkIndex(null), /not an object/)
   })
 })
@@ -304,6 +305,13 @@ describe('polities source', () => {
     assert.deepEqual(s.requests, [POLITIES_INDEX_FILE, fileOf(1305)])
     assert.deepEqual(names(a), names(b))
     assert.equal(c.range[1], 1325)
+  })
+
+  it('rejects a basis the index does not serve, without fetching a chunk', async () => {
+    const s = stub()
+    const src = createPolitiesSource({ baseUrl: BASE, fetch: s.fetch })
+    await assert.rejects(src.unitsAt(1305, 'sovereign'), /serves control borders, not sovereign/)
+    assert.deepEqual(chunkRequests(s), [])
   })
 
   it('makes zero requests on a warm scrub within a resident chunk', async () => {

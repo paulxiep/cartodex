@@ -165,6 +165,22 @@ export const recordActive = (props: Pick<PolityRecordProps, 'f' | 't'>, year: nu
   return props.f <= y && y <= props.t
 }
 
+/**
+ * The change points of a set of inclusive record spans whose last served year is `last`: every start,
+ * and the year after every end (on the skip-zero calendar), sorted. This is the definition of an
+ * index's `changes`: the producer writes it from the records and the release check recomputes it
+ * from the chunks, so a year control never steps on a list that disagrees with what is drawn.
+ */
+export function changePoints(spans: Iterable<{ from: number; to: number }>, last: number): number[] {
+  const set = new Set<number>()
+  for (const s of spans) {
+    set.add(s.from)
+    const after = nextYear(s.to)
+    if (after <= last) set.add(after)
+  }
+  return [...set].sort((a, b) => a - b)
+}
+
 /** Index of the last element of a sorted list that is <= `year`, or -1. */
 function floorIndex<T>(sorted: readonly T[], key: (x: T) => number, year: number): number {
   let lo = 0

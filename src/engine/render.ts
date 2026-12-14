@@ -20,6 +20,7 @@ import { getView } from './views'
 import { getPrimitive } from './primitives'
 import { visibleLayer } from './lib/cull'
 import { SPHERE } from './views/_svgProjector'
+import { hideTooltip } from './lib/tooltip'
 
 type SvgSelection = Selection<SVGSVGElement, unknown, null, undefined>
 
@@ -115,6 +116,7 @@ export function createMap(container: HTMLElement, options: MapOptions): MapHandl
 
   function teardown(): void {
     generation++
+    hideTooltip() // the hovered element is removed without a pointerleave
     refreshLayers = null
     container.replaceChildren()
   }
@@ -220,6 +222,7 @@ export function createMap(container: HTMLElement, options: MapOptions): MapHandl
 
     paint()
     refreshLayers = () => {
+      hideTooltip() // the hovered element is removed without a pointerleave
       buildLayerGroups()
       paint()
     }
