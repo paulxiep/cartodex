@@ -29,7 +29,7 @@ export type ChannelCapacity = 'single' | 'multi' | 'structural'
 
 /**
  * The dataset kinds a channel can bind.
- *   region - values keyed by numeric ISO code.
+ *   region - values keyed by the unit id of the active geography.
  *   point  - lon/lat markers.
  *   pair   - flow endpoints (two point ids).
  *   grid    - a gridded vector field (winds, currents), baked to streamline LineStrings.
@@ -45,14 +45,14 @@ export type OrderedScaleType = 'linear' | 'log' | 'quantile' | 'threshold' | 'sq
 
 /** Scale types over unordered codes: the value names a class, it is not a magnitude. A nominal
  *  scale is a property of the data, so it is never offered as an override. */
-export type NominalScaleType = 'categorical'
+export type NominalScaleType = 'categorical' | 'identity'
 
 /** How a value column maps to a color/size channel. */
 export type ScaleType = OrderedScaleType | NominalScaleType
 
-// Keyed by the union, so a new nominal type (M9's `identity`) does not compile until it is listed
+// Keyed by the union, so a new nominal type does not compile until it is listed
 // here, and the override rule that reads `isNominalScale` cannot silently treat it as ordered.
-const NOMINAL_SCALE_TYPES: Record<NominalScaleType, true> = { categorical: true }
+const NOMINAL_SCALE_TYPES: Record<NominalScaleType, true> = { categorical: true, identity: true }
 
 /** Whether a scale type is nominal (class codes) rather than ordered (magnitudes). */
 export function isNominalScale(type: ScaleType): type is NominalScaleType {
@@ -120,7 +120,15 @@ export interface CategoricalScaleSpec {
   classes: readonly CategoricalClass[]
 }
 
-export type ScaleSpec = OrderedScaleSpec | CategoricalScaleSpec
+/** A scale over palette indexes assigned at build time (a historical polity's precomputed colour,
+ *  so neighbours differ). Each value is an integer index into `palette`; there is no interpolation
+ *  and no domain. An index that is not an integer within the palette is no-data. */
+export interface IdentityScaleSpec {
+  type: 'identity'
+  palette: readonly string[]
+}
+
+export type ScaleSpec = OrderedScaleSpec | CategoricalScaleSpec | IdentityScaleSpec
 
 /**
  * A channel definition. `encodes` names the visual variable the dataset values drive;

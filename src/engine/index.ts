@@ -11,10 +11,10 @@ export { CHANNELS, CHANNEL_LIST, getChannel } from './channels'
 export { compatible } from './compatible'
 
 // Geometry + geo helpers (generic, not topic datasets) for the app's data layer.
-export { loadCountries, loadBorders, loadLand } from './lib/geodata'
+export { loadFeatures, loadCountries, loadBorders, loadLand } from './lib/geodata'
 export { flowFeature, greatCirclePoints } from './lib/greatCircle'
 export { resolveColorScale, radiusScale, valueOf, interpolatorByName } from './lib/scales'
-export type { ColorFn, LabelFn, ResolvedScale, OrderedScale, CategoricalScale } from './lib/scales'
+export type { ColorFn, LabelFn, ResolvedScale, OrderedScale, CategoricalScale, IdentityScale } from './lib/scales'
 export { isNominalScale } from './model'
 
 export type {
@@ -31,6 +31,7 @@ export type {
   ScaleSpec,
   OrderedScaleSpec,
   CategoricalScaleSpec,
+  IdentityScaleSpec,
   RampRef,
   DivergingRamp,
   ViewKind,
@@ -38,6 +39,7 @@ export type {
   View,
   Projector,
   LayerStyle,
+  LabelStyle,
   ResolvedLayer,
   RenderContext,
   PrimitiveRenderer,

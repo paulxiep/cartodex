@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { scaleOverrideFor, scaleSpecFor } from '../../src/app/scale-policy'
+import { DATASETS, POLITY_PALETTE } from '../../src/app/catalog'
 import type { Dataset } from '../../src/app/catalog'
 import type { CategoricalClass } from '../../src/engine/model'
 
@@ -62,4 +63,12 @@ test('ordered datasets produce today\'s spec', () => {
   // no dataset default: the channel default applies; an override still wins over both
   assert.equal((scaleSpecFor(plain, 'sqrt') as { type: string }).type, 'sqrt')
   assert.equal((scaleSpecFor(plain, 'sqrt', 'linear') as { type: string }).type, 'linear')
+})
+
+test('identity dataset (the real polity row) ignores every override and draws its palette', () => {
+  const polity = DATASETS['polity']!
+  for (const raw of [...ORDERED, 'identity', 'categorical', 'banana', '', undefined]) {
+    assert.equal(scaleOverrideFor(polity, raw), undefined, String(raw))
+    assert.deepEqual(scaleSpecFor(polity, 'linear', raw), { type: 'identity', palette: POLITY_PALETTE }, String(raw))
+  }
 })

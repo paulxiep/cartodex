@@ -7,6 +7,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { resolveColorScale } from '../../src/engine/lib/scales'
 import type { OrderedScale, ResolvedScale } from '../../src/engine/lib/scales'
+import { isNominalScale } from '../../src/engine/model'
 import type { CategoricalClass, OrderedScaleSpec } from '../../src/engine/model'
 
 // Declared deliberately out of code order: the legend follows the code book, not the codes.
@@ -65,7 +66,7 @@ describe('resolveColorScale: categorical', () => {
 
 function ordered(values: number[], spec: OrderedScaleSpec): OrderedScale {
   const s: ResolvedScale = resolveColorScale(values, spec)
-  if (s.kind === 'categorical') throw new Error('expected an ordered scale')
+  if (s.kind === 'categorical' || s.kind === 'identity') throw new Error('expected an ordered scale')
   return s
 }
 
@@ -254,5 +255,43 @@ describe('resolveColorScale: ordered kinds unchanged', () => {
     assert.equal(s.label(NaN), undefined)
     const empty = ordered([], { type: 'linear' })
     assert.equal(empty.label(7), (7).toLocaleString())
+  })
+})
+
+describe('resolveColorScale: identity', () => {
+  const PALETTE = ['#111111', '#222222', '#333333']
+  function identity(values: number[], palette: readonly string[] = PALETTE) {
+    const s = resolveColorScale(values, { type: 'identity', palette })
+    assert.equal(s.kind, 'identity')
+    return s
+  }
+
+  it('resolves index 0 and the last palette entry', () => {
+    const s = identity([0, 2])
+    assert.equal(s.color(0), '#111111')
+    assert.equal(s.color(2), '#333333')
+  })
+
+  it('gives undefined for negative, fractional, non-finite and out-of-range indexes', () => {
+    const s = identity([])
+    for (const v of [-1, 0.5, NaN, Infinity, -Infinity, PALETTE.length]) assert.equal(s.color(v), undefined)
+  })
+
+  it('gives undefined for everything with an empty palette', () => {
+    const s = identity([0, 1], [])
+    for (const v of [0, 1, -1, NaN]) assert.equal(s.color(v), undefined)
+  })
+
+  it('stays kind identity with no values', () => {
+    assert.equal(resolveColorScale([], { type: 'identity', palette: PALETTE }).kind, 'identity')
+  })
+
+  it('never labels', () => {
+    const s = identity([0, 1])
+    for (const v of [0, 1, 2, -1, NaN]) assert.equal(s.label(v), undefined)
+  })
+
+  it('is a nominal scale type', () => {
+    assert.equal(isNominalScale('identity'), true)
   })
 })

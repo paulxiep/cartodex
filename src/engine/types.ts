@@ -27,6 +27,7 @@ export type {
   ScaleSpec,
   OrderedScaleSpec,
   CategoricalScaleSpec,
+  IdentityScaleSpec,
   RampRef,
   DivergingRamp,
 } from './model'
@@ -73,6 +74,15 @@ export interface LayerStyle {
   stroke?: string
   strokeWidth?: number
   opacity?: number
+  /** base: draw every feature into one path, so an edge shared by two features leaves no
+   *  anti-aliasing seam (a land fill made of country shapes). The layer still culls per feature. */
+  dissolve?: boolean
+  /** base: stroke each feature's rings as open lines (fill is ignored), so a ring cut by a globe's
+   *  horizon or the antimeridian is not closed along the cut (a reference outline). */
+  rings?: 'lines'
+  /** base: the paths never take the pointer, so a layer beneath keeps its hover (a reference outline
+   *  over a choropleth). Leave unset on a fill that should mask what lies under it (land). */
+  passThrough?: boolean
   /** point/bubble: marker radius range [min, max] in px, mapped from value via sqrt. */
   radiusRange?: [number, number]
   /** point: marker glyph (circle/triangle/square/diamond). Defaults to circle. */
@@ -88,6 +98,17 @@ export interface LayerStyle {
   arcColor?: string
   /** flow/point: drop features whose value is below this threshold (density knob). */
   minValue?: number
+  /** region: name the units on the map (lib/labels.ts). Off when unset: the layer draws exactly as
+   *  without labels. */
+  labels?: LabelStyle
+}
+
+/** Region labels: which feature property holds each label's text, and optionally which property
+ *  groups features into one label (units sharing a value pool their area and get one label, e.g. one
+ *  name per empire). Without a group field, features sharing an id pool (a cartogram's parts). */
+export interface LabelStyle {
+  textField: string
+  groupField?: string
 }
 
 /**
@@ -110,8 +131,16 @@ export interface ResolvedLayer {
   readonly scale?: ScaleSpec
   /** precomputed [min,max] of `values`, for sqrt sizing (point/bubble). */
   readonly valueDomain?: [number, number]
-  /** region only: optional area (sqrt-scaled) transform driven by a second dataset. */
-  readonly area?: { values: Map<string | number, number>; domain: [number, number] }
+  /** region only: optional area (sqrt-scaled) transform driven by a second dataset. `values` are
+   *  the dataset's values, which the tooltip shows; `weights`, when present, are what the scale
+   *  reads instead (lib/cartogram.ts), for a dataset whose value is itself an area: its value over
+   *  the region's own area, so the drawn area tracks the value instead of counting the region's
+   *  geographic area twice. Without `weights` the values size the regions. */
+  readonly area?: {
+    values: Map<string | number, number>
+    domain: [number, number]
+    weights?: Map<string | number, number>
+  }
 }
 
 /** Context handed to every primitive renderer for the active view + size. */
@@ -120,6 +149,10 @@ export interface RenderContext {
   readonly projector: Projector
   readonly width: number
   readonly height: number
+  /** A group above every layer, cleared each paint and never taking the pointer: a primitive puts
+   *  marks there that a later layer must not paint over (region labels under an outline or bubbles).
+   *  Absent outside the renderer (tests); a primitive then draws into its own group. */
+  readonly overlay?: SvgGroup
 }
 
 /** SVG group selection type alias used by the d3-svg primitive renderers. */

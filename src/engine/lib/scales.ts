@@ -5,8 +5,9 @@
 // (the central 2–98% of values, clamped, so outliers don't flatten the ramp), or two half-ramps
 // around a pivot when `diverging` (signed indicators); `log` fixes magnitude skew (GDP, population)
 // and masks non-positive values as no-data; `quantile` equalizes colour across the distribution;
-// `threshold` buckets at breakpoints. `categorical` is the one nominal branch: values are class
-// codes looked up in a declared class table (colour and label), with no ramp and no domain. Size
+// `threshold` buckets at breakpoints. `categorical` and `identity` are the nominal branches: categorical values are class
+// codes looked up in a declared class table (colour and label); identity values are palette indexes
+// assigned at build time. Neither has a ramp or a domain. Size
 // scales stay `scaleSqrt` (radius).
 
 import { extent, quantile } from 'd3-array'
@@ -16,6 +17,7 @@ import * as chromatic from 'd3-scale-chromatic'
 import type {
   CategoricalClass,
   CategoricalScaleSpec,
+  IdentityScaleSpec,
   DivergingRamp,
   OrderedScaleSpec,
   RampRef,
@@ -70,8 +72,19 @@ export interface CategoricalScale {
   classes: readonly CategoricalClass[]
 }
 
+/**
+ * A resolved identity scale: each value is an integer index into the spec's palette. Index 0 is
+ * valid; anything that is not a finite in-range integer is no-data (`undefined`). It has no text of
+ * its own, so the tooltip shows the unit name alone.
+ */
+export interface IdentityScale {
+  kind: 'identity'
+  color: ColorFn
+  label: LabelFn
+}
+
 /** A resolved colour scale. Discriminate on `kind` before reading kind-specific metadata. */
-export type ResolvedScale = OrderedScale | CategoricalScale
+export type ResolvedScale = OrderedScale | CategoricalScale | IdentityScale
 
 /** Resolve a d3-scale-chromatic interpolator by short name (e.g. "YlGnBu", "Turbo"). */
 export function interpolatorByName(name = 'YlGnBu'): (t: number) => string {
@@ -154,6 +167,16 @@ function makeCategorical(values: Iterable<number>, spec: CategoricalScaleSpec): 
   }
 }
 
+/** An identity scale: the value is a palette index, looked up directly. */
+function makeIdentity(spec: IdentityScaleSpec): IdentityScale {
+  const { palette } = spec
+  return {
+    kind: 'identity',
+    color: (v) => (Number.isInteger(v) && v >= 0 && v < palette.length ? palette[v] : undefined),
+    label: () => undefined,
+  }
+}
+
 /** Which ends of `domain` real values overshoot (so a legend can mark them `≤`/`≥`). */
 function clampFlags(domain: [number, number], ext: [number, number]): { clampedLow: boolean; clampedHigh: boolean } {
   return { clampedLow: ext[0] < domain[0], clampedHigh: ext[1] > domain[1] }
@@ -195,6 +218,7 @@ function makeDivergingLinear(arr: number[], spec: OrderedScaleSpec): OrderedScal
  */
 export function resolveColorScale(values: Iterable<number>, spec: ScaleSpec): ResolvedScale {
   if (spec.type === 'categorical') return makeCategorical(values, spec)
+  if (spec.type === 'identity') return makeIdentity(spec)
 
   // Resolve the ramp once, accepting either a stock scheme name or a custom stop-list; every
   // scale type (linear/log/quantile/threshold) then samples the same t→colour function, so a

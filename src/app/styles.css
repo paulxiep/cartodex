@@ -130,6 +130,28 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(-
   font-size: 13px;
 }
 .channel-slot select:disabled { cursor: not-allowed; }
+/* Reading notes (a geography's under the picker, a selected dataset's under its slot): small print;
+   the rest, when there is any, is a native disclosure that opens by tap or keyboard. */
+.note { margin: 6px 0 0; font-size: 11px; line-height: 1.4; color: var(--muted); }
+.note[hidden] { display: none; }
+.note summary { cursor: pointer; }
+.note summary:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+.note[open] summary { color: var(--ink); }
+.note p { margin: 4px 0 0; }
+
+/* Geography picker: the unit set region datasets join to and the base borders outline. */
+.geo-select {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+}
+.geo-select option, .channel-slot select option { color: var(--ink); background: var(--panel); }
+/* The reference-outline picker sits under the geography it is drawn over. */
+.outline-slot { margin-top: 10px; }
 
 .channel-multi { display: flex; flex-direction: column; gap: 2px; max-height: 300px; overflow-y: auto; }
 .channel-row {
@@ -158,24 +180,45 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(-
 .loading[hidden] { display: none; }
 .map { position: absolute; inset: 0; }
 .attribution {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  align-self: stretch;
   padding: 6px 12px;
   font-size: 11px;
   color: var(--muted);
   background: linear-gradient(transparent, rgba(0, 0, 0, 0.55));
   pointer-events: none;
 }
+/* Licence links in the credit line: clickable while the rest of the line passes events to the map. */
+.attribution a { color: inherit; text-decoration: underline; text-underline-offset: 2px; pointer-events: auto; }
+
+/* ── Stage foot: the time controls stacked directly above the credit line, so a long (wrapping)
+   credit pushes the controls up instead of running under them. ── */
+.stage-foot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+/* ── Stage controls: the month and year pills share one container, stacked, so both can show at
+   once (SST under a polity map) without overlapping. Bottom-centre on desktop, top on mobile. ── */
+.stage-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 24px);
+  margin-bottom: 4px;
+}
+.stage-controls > * { pointer-events: auto; }
+/* Beside a legend, the controls centre in the space left of it. */
+.stage:has(.legend:not([hidden])) .stage-controls { margin-right: 232px; max-width: calc(100% - 256px); }
 
 /* ── Month control (temporal axis: winds/currents/SST) ─────── */
 .month-control {
-  position: absolute;
-  bottom: 24px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 2;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -207,6 +250,45 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(-
   border-radius: 6px;
 }
 .month-control select option { color: var(--ink); background: var(--panel); }
+
+/* ── Year control (temporal geography: historical polities) ─────── */
+.year-control {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 10px;
+  background: rgba(17, 21, 28, 0.85);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+}
+.year-control[hidden] { display: none; }
+.year-control button {
+  cursor: pointer;
+  width: 22px;
+  height: 22px;
+  line-height: 1;
+  color: var(--muted);
+  background: transparent;
+  border: none;
+  border-radius: 999px;
+  font-size: 12px;
+}
+.year-control button:hover:not(:disabled) { color: var(--accent); }
+.year-control button:disabled { opacity: 0.35; cursor: default; }
+.year-control input[type='range'] { width: 200px; max-width: 40vw; accent-color: var(--accent); }
+.year-control input[type='number'] {
+  width: 72px;
+  padding: 3px 6px;
+  font-size: 12px;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.year-span { min-width: 11em; font-size: 12px; color: var(--muted); text-align: center; white-space: nowrap; }
 
 /* ── Legend (bottom-right; one block per active colour channel) ───── */
 .legend {
@@ -269,7 +351,9 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(-
   .composer { grid-template-columns: 1fr; grid-template-rows: auto auto; height: auto; min-height: 100vh; }
   .stage { order: -1; display: flex; flex-direction: column; }
   .map { position: relative; inset: auto; height: 60vh; height: 60dvh; min-height: 300px; }
-  .month-control { top: 12px; bottom: auto; }
+  .stage-foot { display: contents; }
+  .stage-controls { position: absolute; top: 12px; left: 12px; right: 12px; z-index: 2; margin: 0; max-width: none; pointer-events: none; }
+  .stage:has(.legend:not([hidden])) .stage-controls { margin-right: 0; max-width: none; }
   .legend { position: static; max-width: none; margin: 8px 12px 0; }
   .legend-classes { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); column-gap: 10px; max-height: min(160px, 28vh); }
   .attribution { position: static; background: none; }
@@ -290,6 +374,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(-
   letter-spacing: 0;
 }
 .version:hover { color: var(--accent); border-color: var(--accent); }
+.sources-link { font-size: 12px; font-weight: 500; vertical-align: middle; margin-left: 6px; color: var(--muted); }
+.sources-link:hover { color: var(--accent); }
 
 /* ── Changelog page ────────────────────────────────────────── */
 .changelog-page { max-width: 760px; margin: 0 auto; padding: 28px 24px 64px; }
@@ -317,3 +403,18 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(-
 }
 .changelog ul { margin: 6px 0 14px; padding-left: 20px; }
 .changelog li { margin: 4px 0; color: var(--ink); }
+
+/* ── Data-sources page (the ledger) ────────────────────────── */
+.sources-page { max-width: 1040px; }
+.ledger-scroll { overflow-x: auto; }
+.ledger { width: 100%; border-collapse: collapse; font-size: 13px; margin: 6px 0 14px; }
+.ledger th, .ledger td { text-align: left; vertical-align: top; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.ledger thead th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 500; }
+.ledger tbody th { font-weight: 500; }
+.ledger tbody th a { color: var(--ink); }
+.ledger td { color: var(--muted); }
+.ledger tr:target, .ledger tr:target + .ledger-note-row { background: rgba(122, 200, 255, 0.08); }
+.ledger-note-row td { padding-top: 0; }
+.ledger-note { margin: 4px 0 0; font-size: 12px; font-weight: 400; line-height: 1.45; color: var(--muted); }
+.ledger-note summary { cursor: pointer; }
+.ledger-note p { margin: 4px 0 0; }

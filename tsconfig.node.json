@@ -19,5 +19,5 @@
 
     "types": ["node"]
   },
-  "include": ["scripts", "vite.config.ts"]
+  "include": ["scripts", "vite.config.ts", "vite.app.config.ts"]
 }

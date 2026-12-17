@@ -1,11 +1,25 @@
 // Zip reader tests against a tiny in-memory archive (no network): stored and deflate members, a
-// CRC mismatch, zip64 and unsupported-method rejection, and EOCD location with a comment.
+// CRC mismatch, zip64 and unsupported-method rejection, and EOCD location with a comment; member
+// pins (sizes, CRC-32, SHA-256) and their errors; sub-range reads against a local server.
 
-import { describe, it } from 'node:test'
+import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import type { Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { crc32, deflateRawSync } from 'node:zlib'
-import { listZipEntries, readZipEntry } from '../../scripts/sources/_zip'
-import type { ZipSource } from '../../scripts/sources/_zip'
+import {
+  bytesZipSource,
+  checkPinnedBytes,
+  checkSha,
+  listZipEntries,
+  pinnedEntry,
+  readPinnedEntry,
+  readZipEntry,
+  sha256Hex,
+  urlZipSource,
+} from '../../scripts/sources/_zip'
+import type { MemberPin, ZipSource } from '../../scripts/sources/_zip'
 
 interface Member { name: string; data: Uint8Array; method: 0 | 8; crc?: number; zip64?: boolean }
 
@@ -156,5 +170,102 @@ describe('zip reader', () => {
 
   it('rejects a buffer that is not a zip', async () => {
     await assert.rejects(listZipEntries(memorySource(text('not a zip file at all, no EOCD here'))), /end of central directory/)
+  })
+})
+
+describe('member pins', () => {
+  const zip = buildZip([
+    { name: 'dir/data.txt', data: A, method: 8 },
+    { name: 'other.txt', data: B, method: 0 },
+  ])
+  const pinOf = async (): Promise<MemberPin> => {
+    const e = (await listZipEntries(memorySource(zip))).find((x) => x.name === 'dir/data.txt')!
+    return { name: e.name, compressedSize: e.compressedSize, size: e.size, crc32: e.crc32, sha256: sha256Hex(A) }
+  }
+
+  it('reads a member whose every pin matches', async () => {
+    const src = memorySource(zip)
+    assert.deepEqual(await readPinnedEntry('test', src, await listZipEntries(src), await pinOf()), A)
+  })
+
+  it('names the producer and the member on each kind of mismatch', async () => {
+    const pin = await pinOf()
+    const entries = await listZipEntries(memorySource(zip))
+    assert.throws(() => pinnedEntry('test', entries, { ...pin, name: 'missing.txt' }), /^Error: test: member "missing.txt" not found/)
+    assert.throws(() => pinnedEntry('test', entries, { ...pin, size: pin.size + 1 }), /test: "dir\/data.txt" is \d+\/\d+ bytes .*pinned/)
+    assert.throws(() => pinnedEntry('test', entries, { ...pin, compressedSize: 1 }), /compressed\/uncompressed/)
+    assert.throws(() => pinnedEntry('test', entries, { ...pin, crc32: 0x1234 }), /central-directory CRC-32 [0-9a-f]{8} differs from pinned 00001234/)
+    assert.throws(() => checkSha('test', A, { ...pin, sha256: '0'.repeat(64) }), /test: SHA-256 of "dir\/data.txt" is [0-9a-f]{64}, pinned 0{64}/)
+    const src = memorySource(zip)
+    await assert.rejects(readPinnedEntry('test', src, entries, { ...pin, sha256: 'f'.repeat(64) }), /SHA-256/)
+  })
+
+  it('checks a local copy against size, CRC-32 and SHA-256', async () => {
+    const pin = await pinOf()
+    checkPinnedBytes('test', A, pin)
+    assert.throws(() => checkPinnedBytes('test', A.subarray(1), pin), /is \d+ bytes, pinned/)
+    const flipped = A.slice()
+    flipped[3]! ^= 1
+    assert.throws(() => checkPinnedBytes('test', flipped, pin), /CRC-32/)
+    assert.throws(() => checkPinnedBytes('test', A, { ...pin, sha256: '0'.repeat(64) }), /SHA-256/)
+  })
+
+  it('fails a pinned read of a malformed archive', async () => {
+    const pin = await pinOf()
+    // truncated: no end of central directory
+    await assert.rejects(listZipEntries(bytesZipSource(zip.subarray(0, zip.length - 30))), /end of central directory/)
+    // member data corrupted in place: the directory still matches the pin, the CRC-32 does not
+    const corrupt = zip.slice()
+    const entries = await listZipEntries(bytesZipSource(corrupt))
+    corrupt[entries[0]!.localOffset + 30 + 'dir/data.txt'.length + 2]! ^= 0xff
+    await assert.rejects(
+      readPinnedEntry('test', bytesZipSource(corrupt), entries, pin),
+      /CRC-32 mismatch|invalid|incorrect|unexpected end|bytes after decompression/,
+    )
+  })
+
+  it('bytesZipSource serves closed and suffix ranges with the total', async () => {
+    const src = bytesZipSource(Uint8Array.from([0, 1, 2, 3, 4, 5]))
+    assert.deepEqual(await src.readRange('bytes=1-3'), { bytes: Uint8Array.from([1, 2, 3]), total: 6 })
+    assert.deepEqual(await src.readRange('bytes=-2'), { bytes: Uint8Array.from([4, 5]), total: 6 })
+    await assert.rejects(src.readRange('bytes=-'), /unsupported range/)
+  })
+})
+
+describe('urlZipSource sub-ranges', () => {
+  const archive = buildZip([{ name: 'big.bin', data: Uint8Array.from({ length: 5000 }, (_, i) => (i * 7) % 256), method: 0 }])
+  let server: Server
+  let base = ''
+  const ranges: string[] = []
+  before(async () => {
+    server = createServer((req, res) => {
+      const range = String(req.headers.range ?? '')
+      ranges.push(range)
+      if (req.url === '/no-ranges') return void res.writeHead(200, { 'Content-Length': archive.length }).end(Buffer.from(archive))
+      const m = /^bytes=(\d*)-(\d*)$/.exec(range)!
+      const start = m[1] === '' ? Math.max(0, archive.length - Number(m[2])) : Number(m[1])
+      const end = m[1] === '' ? archive.length - 1 : Math.min(Number(m[2]), archive.length - 1)
+      res.writeHead(206, { 'Content-Range': `bytes ${start}-${end}/${archive.length}`, 'Content-Length': end - start + 1 })
+      res.end(Buffer.from(archive.subarray(start, end + 1)))
+    })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  })
+  after(() => new Promise<void>((r) => server.close(() => r())))
+
+  it('splits a long closed range into verified sub-ranges and reassembles it', async () => {
+    const progress: number[] = []
+    const src = urlZipSource(`${base}/a.zip`, { maxRangeBytes: 1024, onProgress: (done) => progress.push(done) })
+    const entries = await listZipEntries(src)
+    ranges.length = 0
+    const data = await readZipEntry(src, entries[0]!)
+    assert.equal(data.length, 5000)
+    // the local header, then 5 sub-ranges of at most 1024 bytes for the data
+    assert.equal(ranges.length, 1 + 5)
+    assert.deepEqual(progress.slice(-5), [1024, 2048, 3072, 4096, 5000])
+  })
+
+  it('still refuses a server that ignores Range', async () => {
+    await assert.rejects(urlZipSource(`${base}/no-ranges`, { maxRangeBytes: 1024 }).readRange('bytes=0-4999'), /answered 200/)
   })
 })

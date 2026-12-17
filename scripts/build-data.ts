@@ -10,7 +10,7 @@
 // Each dataset is independent: a source that is down is skipped, keeping the existing
 // snapshot rather than failing the whole build. Snapshots are a gitignored build artifact.
 
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -31,6 +31,10 @@ import { buildPlates } from './sources/hazards/plates'
 import { buildCities, buildRivers } from './sources/reference/naturalearth'
 import { buildBasemap } from './sources/reference/basemap'
 import { buildCables } from './sources/maritime/cables'
+import { POLITIES_RELEASE, buildPolities } from './sources/history/cliopatria'
+import { DATA_FAMILIES } from './check-data'
+import type { FamilyId } from './check-data'
+import { diskReader, stagedReader, writeFamily } from './data-family'
 
 // Incremental by default: skip a dataset whose snapshot already exists. Pass --force
 // (via `pnpm refresh-data`) to re-fetch. A fresh checkout / CI still produces data once.
@@ -39,12 +43,62 @@ const FORCE = process.argv.includes('--force')
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const OUT = resolve(ROOT, 'public', 'data')
 
+// Temp file + rename, so neither the dev server nor a concurrent seed snapshot reads a half-written
+// snapshot (the temp is a dotfile without `.json`, so nothing lists it).
 function write(name: string, data: unknown): void {
-  writeFileSync(resolve(OUT, name), JSON.stringify(data))
-  console.log(`  wrote ${name} (${JSON.stringify(data).length} bytes)`)
+  const json = JSON.stringify(data)
+  const tmp = resolve(OUT, `.${name}.tmp-${process.pid}`)
+  writeFileSync(tmp, json)
+  renameSync(tmp, resolve(OUT, name))
+  console.log(`  wrote ${name} (${json.length} bytes)`)
 }
 
 const present = (...names: string[]): boolean => names.every((n) => existsSync(resolve(OUT, n)))
+
+/** Why a family (an index plus the members it names) is not this producer's release: the index,
+ *  every member, their lengths and fingerprints, and the release policy (pinned source, floors,
+ *  ceiling; check-data.ts). Empty when it is. A well-formed family from elsewhere (a test fixture)
+ *  does not count. */
+const familyRelease = (id: FamilyId): string[] => DATA_FAMILIES[id].release(diskReader(OUT))
+
+// ── Weight families ─────────────────────────────────────────────────────────────────────────
+// Every snapshot belongs to exactly one weight family, which sets its per-file raw byte budget and
+// how the report lists it. `snapshot` is the default; the others match by name and are disjoint.
+type WeightFamilyId = 'snapshot' | 'lazy' | 'polities'
+
+interface WeightFamily {
+  label: string
+  /** whether a snapshot file belongs to the family (`snapshot` takes whatever no other family does) */
+  match: (file: string) => boolean
+  /** raw bytes allowed per file */
+  budget: number
+  /** list every file (true) or the five heaviest */
+  listAll: boolean
+}
+
+const WEIGHT_FAMILIES: Record<WeightFamilyId, WeightFamily> = {
+  // Loaded on first paint or on selection: the per-snapshot guardrail (world-110m.json included).
+  snapshot: { label: 'Snapshots', match: () => true, budget: 900 * 1024, listAll: false },
+  // Fetched only on zoom: the finer base tiers and heavy topic `-fine` tiers.
+  lazy: {
+    label: 'Lazy tiers - finer base + topic fine (fetched on zoom)',
+    match: (f) => f === 'world-50m.json' || f === 'world-10m.json' || /-fine\.json$/.test(f),
+    budget: 4 * 1024 * 1024,
+    listAll: true,
+  },
+  // Historical polities: the index plus one interval chunk per year range, one fetched at a time.
+  // The budget is the release policy's hard per-chunk ceiling, which the producer packs to and the
+  // release check enforces (WP-0: 900 KiB).
+  polities: {
+    label: 'Historical polities - index + interval chunks (one chunk per year range)',
+    match: (f) => /^polities-.*\.json$/.test(f),
+    budget: POLITIES_RELEASE.ceiling,
+    listAll: true,
+  },
+}
+
+const weightFamilyOf = (file: string): WeightFamilyId =>
+  (Object.keys(WEIGHT_FAMILIES) as WeightFamilyId[]).find((id) => id !== 'snapshot' && WEIGHT_FAMILIES[id].match(file)) ?? 'snapshot'
 
 async function buildWdi(): Promise<void> {
   const pending = WDI_INDICATORS.filter((ind) => FORCE || !present(`wdi-${ind.id}.json`))
@@ -279,15 +333,43 @@ async function buildBase(): Promise<void> {
   }
 }
 
-// Per-snapshot weight-budget report. Today's snapshots are small (WDI ~2-5K, airports/
-// flights <1M) and lazy-loaded, so this is a guardrail, not a gate - its real job is to keep
-// M3's dense field (wind/current streamline) and route snapshots honest. Warns past budget.
-const BUDGET_BYTES = 900 * 1024
-// Lazy tiers - the finer base tiers and heavy topic `-fine` tiers - are fetched only on zoom, not on
-// the default view, so they get their own larger allowance. world-110m.json loads on every first paint,
-// so it stays under the per-snapshot budget.
-const LAZY_BUDGET_BYTES = 4 * 1024 * 1024
+// Historical polities (M9): Cliopatria v0.2.2 as an index plus interval chunks. Static (one pinned
+// release), so it is seeded once. The whole family is staged and validated before anything is
+// written; chunks go first and the index is replaced last, atomically, so on any failure the previous
+// index and its chunks still resolve (data-family.ts).
+async function buildHistory(): Promise<void> {
+  const before = familyRelease('polities')
+  if (!FORCE && before.length === 0) {
+    console.log('  polities: release verified (index, every chunk, pinned source), skipping (pnpm refresh-data to refresh)')
+    return
+  }
+  if (!FORCE) console.log(`  polities: no verified release (${before[0]}${before.length > 1 ? `, +${before.length - 1} more` : ''}), building`)
+  try {
+    const family = await buildPolities({ ceiling: POLITIES_RELEASE.ceiling, floors: POLITIES_RELEASE.floors })
+    const s = family.stats
+    console.log(
+      `  polities: ${s.units} units, ${s.records.leaves} records, ${s.groups} groups, ${s.changes} change points; ` +
+        `${s.chunks.length} chunks (records ×${s.duplication.toFixed(3)}, ${s.continuing} continuing verified); ` +
+        `colour collisions ${s.collisions.map((c) => `${c.units}/${c.composite} at ${c.palette}`).join(', ')}`,
+    )
+    const staged = DATA_FAMILIES.polities.release(stagedReader(family.staged))
+    if (staged.length) throw new Error(`the built family fails the release check: ${staged.slice(0, 3).join('; ')}`)
+    const { written, unchanged, pruned } = writeFamily(OUT, family.staged, DATA_FAMILIES.polities)
+    console.log(`  wrote ${family.staged.index.file} (${family.staged.index.bytes.length} bytes) after ${written.length} chunk(s) (${unchanged.length} unchanged, ${pruned.length} unreferenced removed)`)
+  } catch (e) {
+    // Keep the existing family only if there is one worth keeping; otherwise the build must not
+    // report success (the other datasets still run; main exits non-zero at the end).
+    const existing = familyRelease('polities')
+    if (existing.length === 0) console.warn(`  polities skipped, kept existing (verified release): ${(e as Error).message}`)
+    else {
+      console.error(`  polities FAILED and no verified release exists in ${OUT} (${existing[0]}): ${(e as Error).message}`)
+      process.exitCode = 1
+    }
+  }
+}
 
+// Per-snapshot weight-budget report, by weight family. A guardrail, not a gate (the polity
+// producer enforces its own ceiling); its job is to keep dense snapshots honest. Warns past budget.
 function reportWeights(): void {
   if (!existsSync(OUT)) return
   const kb = (b: number): string => `${(b / 1024).toFixed(1)}K`
@@ -296,27 +378,21 @@ function reportWeights(): void {
     .map((f) => ({ name: f, bytes: statSync(resolve(OUT, f)).size }))
     .sort((a, b) => b.bytes - a.bytes)
   if (all.length === 0) return
-  const isLazy = (n: string): boolean => n === 'world-50m.json' || n === 'world-10m.json' || /-fine\.json$/.test(n)
-  const lazy = all.filter((f) => isLazy(f.name))
-  const files = all.filter((f) => !isLazy(f.name))
-
-  if (lazy.length > 0) {
-    console.log(`\nLazy tiers - finer base + topic fine (≤ ${kb(LAZY_BUDGET_BYTES)}, fetched on zoom):`)
-    for (const f of lazy) {
-      const flag = f.bytes > LAZY_BUDGET_BYTES ? '  ⚠ over budget' : ''
-      console.log(`  ${f.name.padEnd(28)} ${kb(f.bytes).padStart(8)}${flag}`)
+  // Listed in reverse key order so the default family (the long tail) prints last.
+  for (const id of (Object.keys(WEIGHT_FAMILIES) as WeightFamilyId[]).reverse()) {
+    const fam = WEIGHT_FAMILIES[id]
+    const files = all.filter((f) => weightFamilyOf(f.name) === id)
+    if (files.length === 0) continue
+    const total = files.reduce((s, f) => s + f.bytes, 0)
+    console.log(`\n${fam.label} (per file ≤ ${kb(fam.budget)}):`)
+    for (const f of fam.listAll ? files : files.slice(0, 5)) {
+      const flag = f.bytes > fam.budget ? '  ⚠ over budget' : ''
+      console.log(`  ${f.name.padEnd(30)} ${kb(f.bytes).padStart(8)}${flag}`)
     }
+    if (!fam.listAll && files.length > 5) console.log(`  … ${files.length - 5} more`)
+    const over = files.filter((f) => f.bytes > fam.budget)
+    console.log(`  ${files.length} files, ${kb(total)} total${over.length ? `, ${over.length} over budget` : ''}`)
   }
-
-  const total = files.reduce((s, f) => s + f.bytes, 0)
-  console.log(`\nWeight budget (per snapshot ≤ ${kb(BUDGET_BYTES)}):`)
-  for (const f of files.slice(0, 5)) {
-    const flag = f.bytes > BUDGET_BYTES ? '  ⚠ over budget' : ''
-    console.log(`  ${f.name.padEnd(28)} ${kb(f.bytes).padStart(8)}${flag}`)
-  }
-  if (files.length > 5) console.log(`  … ${files.length - 5} more`)
-  const over = files.filter((f) => f.bytes > BUDGET_BYTES)
-  console.log(`  ${files.length} snapshots, ${kb(total)} total${over.length ? `, ${over.length} over budget` : ''}`)
 }
 
 async function main(): Promise<void> {
@@ -329,8 +405,9 @@ async function main(): Promise<void> {
   await buildEnvironment()
   await buildHazards()
   await buildReference()
+  await buildHistory()
   reportWeights()
-  console.log('Done.')
+  console.log(process.exitCode ? 'Done, with a required family missing (see above): exit 1.' : 'Done.')
 }
 
 void main()
